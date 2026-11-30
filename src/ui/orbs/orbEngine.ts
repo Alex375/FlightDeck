@@ -14,18 +14,24 @@
 // while nothing is being drawn.
 import { paintFrame } from "thinking-orbs/engine";
 import type { OrbSize, OrbState } from "thinking-orbs";
-import { FEEL, SWAP, morphFrame, morphProgress, type Morph } from "./orbMotion";
+import { MORPH_S, SWAP, morphFrame, morphProgress, pickMorphStyle, type Morph, type MorphStyle } from "./orbMotion";
 
-/** Minimum time a shape stays (transition included) before the next one may start. */
-export const MIN_HOLD_S = 1.5;
+/** Minimum time a shape stays (transition included) before the next one may start. 1.5 s
+ *  with the slower pinch; the morph is shorter, so the hold is too — still long enough that a
+ *  burst of tool calls does not turn into a flicker of shapes. */
+export const MIN_HOLD_S = 1.1;
 /** Frame pacing — the battery knob. A settled orb is 14-20 px and moves a fraction of a pixel
  *  per frame: ~30 fps reads exactly as smooth there and halves the drawing work. A shape
- *  transition (0.85 s, contraction + spring) is where motion is fast and the eye is on it, so
+ *  transition (a 0.6 s morph, every dot in flight) is where motion is fast and the eye is on it, so
  *  while any VISIBLE orb transitions everything runs at ~60 fps. (Measured 2026-11-26: drawing
  *  costs 0.01-0.19 ms per orb per frame; at a flat 60 fps 8 cards cost about what the old CSS
  *  spinners did.) Values sit just under 1000/30 and 1000/60 so vsync jitter never skips one. */
 const REST_FRAME_MS = 31;
 const MORPH_FRAME_MS = 15;
+/** When every animating orb on screen is a RESTING one (an agent stopped on a state, see
+ *  `OrbViewConfig.idle`): a slow ring moving a sliver of a pixel per frame — ~20 fps is
+ *  enough, and a sidebar full of stopped agents then costs a third of the working pace. */
+const IDLE_FRAME_MS = 48;
 /** A channel nobody shows survives this long, so a quick remount keeps its shape. */
 const RELEASE_GRACE_MS = 1000;
 /** The still image's instant under "reduce motion" (the demo's). */
@@ -46,6 +52,8 @@ const reducedMotion = (): boolean => !!reducedQuery?.matches;
 
 interface Channel {
   morph: Morph;
+  /** The style of the last transition: the next one picks another. */
+  lastStyle: MorphStyle | null;
   /** The shape whose words are shown: flips at the swap instant of a transition. */
   shown: OrbState;
   /** No new transition starts before this (shared-clock seconds). */
@@ -79,9 +87,11 @@ function startMorph(ch: Channel, next: OrbState, now: number): void {
   if (ch.swapTimer) clearTimeout(ch.swapTimer);
   ch.pending = null;
   const still = reducedMotion();
-  ch.morph = { from: still ? null : ch.morph.to, to: next, start: now, feel: { ...FEEL, duration: still ? 0 : FEEL.duration } };
+  const { style, dir } = pickMorphStyle(ch.lastStyle, Math.random());
+  ch.lastStyle = style;
+  ch.morph = { from: still ? null : ch.morph.to, to: next, start: now, duration: still ? 0 : MORPH_S, style, dir };
   ch.heldUntil = now + MIN_HOLD_S;
-  const swapMs = ch.morph.feel.duration * SWAP * 1000;
+  const swapMs = ch.morph.duration * SWAP * 1000;
   if (swapMs <= 0) {
     ch.swapTimer = null;
     ch.shown = next;
@@ -128,7 +138,8 @@ export function acquireOrbChannel(key: string, initial: OrbState): () => void {
   let ch = channels.get(key);
   if (!ch) {
     ch = {
-      morph: { from: null, to: initial, start: 0, feel: { ...FEEL } },
+      morph: { from: null, to: initial, start: 0, duration: MORPH_S, style: "sweep", dir: 1 },
+      lastStyle: null,
       shown: initial,
       heldUntil: 0,
       pending: null,
@@ -197,8 +208,10 @@ export interface OrbViewConfig {
   display: number;
   /** A CSS custom property (`--wf-run`) or `currentColor` (the element's text colour). */
   tone: string;
-  /** A still image (the conversation stopped on a state): drawn once, never animated. */
+  /** A still image: drawn once, never animated. */
   frozen: boolean;
+  /** A RESTING orb (its agent stopped on a state): animated at the slow idle pace. */
+  idle: boolean;
 }
 
 interface View {
@@ -270,21 +283,24 @@ function invalidateStill(): void {
   for (const v of views) if (v.cfg.frozen || reducedMotion()) v.dirty = true;
 }
 
-/** Whether any visible, animating orb is mid-transition at `t` (→ 60 fps pacing). */
-function anyMorphing(t: number): boolean {
+/** The frame interval the visible, animating orbs need at `t`: 60 fps while any of them is
+ *  mid-transition, 30 fps while any of them works, the idle pace when they all rest. */
+function frameInterval(t: number): number {
+  let interval = IDLE_FRAME_MS;
   for (const v of views) {
     if (!animates(v)) continue;
     const ch = channels.get(v.cfg.channel);
-    if (ch?.morph.from && morphProgress(ch.morph, t) < 1) return true;
+    if (ch?.morph.from && morphProgress(ch.morph, t) < 1) return MORPH_FRAME_MS;
+    if (!v.cfg.idle) interval = REST_FRAME_MS;
   }
-  return false;
+  return interval;
 }
 
 function tick(nowMs: number): void {
   raf = 0;
   if (typeof document !== "undefined" && document.hidden) return; // resumed by visibilitychange
   const t = nowMs / 1000;
-  const interval = anyMorphing(t) ? MORPH_FRAME_MS : REST_FRAME_MS;
+  const interval = frameInterval(t);
   const due = nowMs - lastFrameMs >= interval;
   let any = false;
   for (const v of views) {

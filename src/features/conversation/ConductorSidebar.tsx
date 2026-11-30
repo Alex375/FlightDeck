@@ -41,6 +41,7 @@ import { useDisplay } from "../../store/display";
 import { FleetReadout } from "../../ui/FleetReadout";
 import { Ico, Menu, MenuItem, MenuLabel } from "../../ui/kit";
 import { ActivityOrb } from "../../ui/orbs/ActivityOrb";
+import { IDLE_STATE } from "../../ui/orbs/orbMotion";
 import { useBackgroundOrbStateOf, useOrbStateOf } from "../../ui/orbs/useOrbStateOf";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { releaseEditableFocus } from "../../ui/shortcuts";
@@ -71,7 +72,7 @@ function RowTimer({ startedAt }: { startedAt: number }) {
 /** The working row's activity orb, in the shape of what its agent is doing — the same channel as
  *  the thread's and the card's, so all three morph together. Once the turn is over and only
  *  background work runs (`backgrounding`), the shape of THAT work instead — the one its bar
- *  above the composer shows (sub-agent / workflow → weaving, shell / monitor → listening): the
+ *  above the composer shows (sub-agent / workflow → weaving, shell / monitor → connecting): the
  *  main thread is idle, so its own activity would read a meaningless "thinking". Its own leaf:
  *  the shape selectors re-render this canvas only, never the row. */
 function LiveRowOrb({ convId, backgrounding }: { convId: string; backgrounding: boolean }) {
@@ -82,8 +83,9 @@ function LiveRowOrb({ convId, backgrounding }: { convId: string; backgrounding: 
 }
 
 /** The row's second line: the activity orb + the time. Moving and ticking while the agent
- *  works; still and frozen once it stopped on a state that wants the user ("it ran this long,
- *  then stopped here"); absent on the two calm states. */
+ *  works; once it stopped on a state that wants the user ("it ran this long, then stopped
+ *  here") the orb morphs into the slow resting ring (dimmed) and the time freezes; absent on the
+ *  two calm states. */
 function RowLive({ convId, status }: { convId: string; status: AgentStatus }) {
   const showTime = useDisplay((d) => d.sidebarRowTimer);
   const backgroundSince = useBackgroundWorkSince(convId);
@@ -109,8 +111,9 @@ function RowLive({ convId, status }: { convId: string; status: AgentStatus }) {
       {live ? (
         <LiveRowOrb convId={convId} backgrounding={status.kind === "backgrounding"} />
       ) : (
-        // Stopped on a state: the orb stands still, on the shape it last had.
-        <ActivityOrb channel={convId} state="working" tone="--wf-run" display={16} frozen follow={false} />
+        // Stopped on a state: the orb turns into the resting ring, breathing slowly — alive,
+        // not working (a frozen cloud of the last shape read as broken).
+        <ActivityOrb channel={convId} state={IDLE_STATE} tone="--wf-run" display={16} idle />
       )}
       {showTime && live ? <RowTimer startedAt={timing.startedAt} /> : null}
       {showTime && !live && timing.elapsedMs != null ? (

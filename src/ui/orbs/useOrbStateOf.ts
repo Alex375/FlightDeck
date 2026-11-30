@@ -7,7 +7,7 @@ import { orbStateForActivity, orbStateForTaskKinds } from "../../agent/orbState"
 import { isBackgroundActivity, useBackgroundTasksStore } from "../../store/backgroundTasksStore";
 
 /** The shape of a conversation's running BACKGROUND work (`weaving` for sub-agents / workflows,
- *  `listening` for shells / monitors), or `null` when none runs — what a row shows once the turn
+ *  `connecting` for shells / monitors), or `null` when none runs — what a row shows once the turn
  *  is over and only that work continues. Same "is it running" test as the bars and counts. */
 export function useBackgroundOrbStateOf(convId: string): OrbState | null {
   return useBackgroundTasksStore((s) => {

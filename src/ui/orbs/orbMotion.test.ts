@@ -1,62 +1,139 @@
 import { describe, it, expect } from "vitest";
-import { FEEL, S_MIN, SWAP, TURN, liveFrame, morphFrame, morphProgress, pinchScale, pinchTurn } from "./orbMotion";
+import type { OrbFrame, OrbState } from "thinking-orbs";
+import {
+  IDLE_STATE,
+  MORPH_S,
+  MORPH_STYLES,
+  liveFrame,
+  morphFrame,
+  morphProgress,
+  pickMorphStyle,
+  type Morph,
+  type MorphStyle,
+} from "./orbMotion";
 
-const STEPS = Array.from({ length: 1001 }, (_, i) => i / 1000);
-
-describe("pinchScale (contraction then spring expansion)", () => {
-  it("starts and lands exactly at full size", () => {
-    expect(pinchScale(0)).toBeCloseTo(1, 10);
-    expect(pinchScale(1)).toBeCloseTo(1, 10);
-  });
-
-  it("breathes in by ~4.7 % before contracting", () => {
-    const peak = Math.max(...STEPS.filter((p) => p < SWAP).map((p) => pinchScale(p)));
-    expect(peak).toBeGreaterThan(1.04);
-    expect(peak).toBeLessThan(1.055);
-  });
-
-  it("is smallest (S_MIN) at the swap", () => {
-    expect(pinchScale(SWAP)).toBeCloseTo(S_MIN, 6);
-    const min = Math.min(...STEPS.map((p) => pinchScale(p)));
-    expect(min).toBeCloseTo(S_MIN, 3);
-  });
-
-  it("overshoots by about 7 % on the way back out", () => {
-    const peak = Math.max(...STEPS.filter((p) => p > SWAP).map((p) => pinchScale(p)));
-    expect(peak).toBeGreaterThan(1.05);
-    expect(peak).toBeLessThan(1.1);
-  });
+const morph = (from: OrbState | null, to: OrbState, style: MorphStyle = "sweep", dir: 1 | -1 = 1, start = 3): Morph => ({
+  from,
+  to,
+  start,
+  duration: MORPH_S,
+  style,
+  dir,
 });
 
-describe("pinchTurn (one full turn)", () => {
-  it("goes 0 → half a turn at the swap → exactly one turn, monotonically", () => {
-    expect(pinchTurn(0)).toBeCloseTo(0, 10);
-    expect(pinchTurn(SWAP)).toBeCloseTo(TURN / 2, 6);
-    // A full turn: the final rotation is the identity, so the orb never snaps on the last frame.
-    expect(pinchTurn(1)).toBeCloseTo(TURN, 10);
-    for (let i = 1; i < STEPS.length; i++) expect(pinchTurn(STEPS[i])).toBeGreaterThanOrEqual(pinchTurn(STEPS[i - 1]));
+/** The dot positions of a frame, as a sorted list of rounded "x,y" keys. */
+const positions = (f: OrbFrame) => f.dots.map((d) => `${d.x.toFixed(3)},${d.y.toFixed(3)}`).sort();
+
+describe("liveFrame tuning", () => {
+  it("thins out the thinking orb to 21 dots (5 per orbit path + 2 particles, 3 orbits)", () => {
+    expect(liveFrame("working", 20, 1).dots.length).toBe(21);
+  });
+
+  it("rests on a single lane of round dots, and keeps moving", () => {
+    const a = liveFrame(IDLE_STATE, 20, 1);
+    const b = liveFrame(IDLE_STATE, 20, 2);
+    expect(a.dots.length).toBeLessThanOrEqual(40);
+    expect(positions(a)).not.toEqual(positions(b));
   });
 });
 
 describe("morphFrame", () => {
   it("is the target's live frame when no transition runs", () => {
-    const m = { from: null, to: "searching" as const, start: 0, feel: { ...FEEL } };
+    const m = morph(null, "searching");
     expect(morphProgress(m, 5)).toBe(1);
     expect(morphFrame(m, 20, 2.5)).toEqual(liveFrame("searching", 20, 2.5));
   });
 
   it("is the target's live frame once the transition has ended", () => {
-    const m = { from: "working" as const, to: "shaping" as const, start: 10, feel: { ...FEEL } };
-    expect(morphFrame(m, 20, 10 + FEEL.duration + 0.01)).toEqual(liveFrame("shaping", 20, 10 + FEEL.duration + 0.01));
+    const m = morph("working", "shaping");
+    const t = m.start + MORPH_S + 0.01;
+    expect(morphFrame(m, 20, t)).toEqual(liveFrame("shaping", 20, t));
   });
 
-  it("shows the flash bead around the swap and finite geometry throughout", () => {
-    const m = { from: "working" as const, to: "composing" as const, start: 0, feel: { ...FEEL } };
-    const atSwap = morphFrame(m, 20, FEEL.duration * SWAP);
-    expect(atSwap.dots.some((d) => d.z === 9 && d.x === 10 && d.y === 10)).toBe(true);
-    for (const p of [0, 0.1, 0.3, 0.5, 0.7, 0.9]) {
-      const f = morphFrame(m, 20, p * FEEL.duration);
-      for (const d of f.dots) expect(Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.r)).toBe(true);
+  it("an instant swap (duration 0, reduce motion) never transitions", () => {
+    const m = { ...morph("working", "shaping"), duration: 0 };
+    expect(morphProgress(m, m.start)).toBe(1);
+  });
+
+  // Every pair of very different dot counts, both ways: 9 (connecting) ↔ 208 (composing),
+  // 21 (working) ↔ 54 (searching), 18 (shaping) ↔ the resting ring.
+  const PAIRS: [OrbState, OrbState][] = [
+    ["connecting", "composing"],
+    ["composing", "connecting"],
+    ["working", "searching"],
+    ["shaping", IDLE_STATE],
+    [IDLE_STATE, "working"],
+  ];
+
+  for (const style of MORPH_STYLES) {
+    for (const [from, to] of PAIRS) {
+      it(`${style}: ${from} → ${to} leaves from the old frame and lands on the new one`, () => {
+        for (const dir of [1, -1] as const) {
+          const m = morph(from, to, style, dir);
+          // Start: exactly the frame that was on screen (dots born at a shared spot are invisible).
+          expect(positions(morphFrame(m, 20, m.start))).toEqual(positions(liveFrame(from, 20, m.start)));
+          // Landing: exactly the target's frame at the end instant — no jump at the hand-off.
+          const end = m.start + MORPH_S;
+          expect(positions(morphFrame(m, 20, end - 1e-9))).toEqual(positions(liveFrame(to, 20, end)));
+        }
+      });
     }
+  }
+
+  it("keeps every dot finite and on the canvas all along, in every style", () => {
+    for (const style of MORPH_STYLES) {
+      for (const [from, to] of PAIRS) {
+        const m = morph(from, to, style, -1);
+        for (let i = 0; i <= 20; i++) {
+          const f = morphFrame(m, 20, m.start + (i / 20) * MORPH_S);
+          for (const d of f.dots) {
+            expect(Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.r)).toBe(true);
+            expect(d.x).toBeGreaterThanOrEqual(0);
+            expect(d.x).toBeLessThanOrEqual(20);
+            expect(d.y).toBeGreaterThanOrEqual(0);
+            expect(d.y).toBeLessThanOrEqual(20);
+          }
+        }
+      }
+    }
+  });
+
+  it("actually moves the dots mid-flight (not a cross-fade)", () => {
+    const m = morph("working", "searching", "sweep");
+    const mid = morphFrame(m, 20, m.start + MORPH_S * 0.5);
+    const from = new Set(positions(liveFrame("working", 20, m.start)));
+    const to = new Set(positions(liveFrame("searching", 20, m.start + MORPH_S)));
+    const inBetween = positions(mid).filter((p) => !from.has(p) && !to.has(p));
+    expect(inBetween.length).toBeGreaterThan(mid.dots.length / 2);
+  });
+
+  it("does not repeat itself: two directions travel differently", () => {
+    const a = morphFrame(morph("working", "searching", "twist", 1), 20, 3 + MORPH_S * 0.4);
+    const b = morphFrame(morph("working", "searching", "twist", -1), 20, 3 + MORPH_S * 0.4);
+    expect(positions(a)).not.toEqual(positions(b));
+  });
+});
+
+describe("pickMorphStyle", () => {
+  it("never picks the previous style again", () => {
+    for (const prev of MORPH_STYLES)
+      for (let i = 0; i < 50; i++) expect(pickMorphStyle(prev, i / 50).style).not.toBe(prev);
+  });
+
+  it("reaches every other style and both directions", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const { style, dir } = pickMorphStyle("sweep", i / 200);
+      seen.add(`${style}/${dir}`);
+    }
+    for (const s of MORPH_STYLES.filter((x) => x !== "sweep")) {
+      expect(seen.has(`${s}/1`)).toBe(true);
+      expect(seen.has(`${s}/-1`)).toBe(true);
+    }
+  });
+
+  it("tolerates a random number at the edges", () => {
+    expect(MORPH_STYLES).toContain(pickMorphStyle(null, 0).style);
+    expect(MORPH_STYLES).toContain(pickMorphStyle(null, 1).style);
   });
 });

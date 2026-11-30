@@ -151,7 +151,7 @@
 /* Running only: the agent's activity orb, then the time since your last message. */
 .cv-sess-live { display:flex; align-items:center; gap:7px; height:16px; margin-top:1px; font-size:11.5px; line-height:16px; color:var(--wf-tx); }
 .cv-sess-time { font-variant-numeric:tabular-nums; letter-spacing:.1px; white-space:nowrap; }
-/* Stopped on a state: the orb stands still (dimmed) and the time is frozen on how long it ran
+/* Stopped on a state: the orb rests (a slow ring, dimmed) and the time is frozen on how long it ran
    — the line reads "it worked this long, then stopped here", not "it is working". */
 .cv-sess-live.paused { color:var(--wf-tx-lo); }
 .cv-sess-live.paused .wf-orb { opacity:.5; }

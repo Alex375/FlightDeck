@@ -54,7 +54,7 @@ export function MonitorBar({ session }: { session: string }) {
             onClick={() => setOpenedId(t.task_id)}
             title="View the watch's event stream"
           >
-            <StaticOrb state="listening" />
+            <StaticOrb state="connecting" />
             <Ico name="pulse" className="sm cv-monrow-ico" />
             <span className="cv-bashrow-cmd">{t.label ?? "watch"}</span>
             <span className="cv-monrow-tag">watch</span>
