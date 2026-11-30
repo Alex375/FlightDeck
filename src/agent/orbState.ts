@@ -38,7 +38,9 @@ export function orbStateForTool(name: string): OrbState {
 }
 
 /** The orb shape for a BACKGROUND task, by its kind: a shell or a monitor is the constellation
- *  (`connecting`, like a foreground command), sub-agents and workflows weave. Pure. */
+ *  (`connecting`, like a foreground command), sub-agents and workflows weave, an MCP call is the
+ *  rolling globe (`listening`, like the same call in the foreground — see {@link orbStateForTool}).
+ *  Pure. */
 export function orbStateForTaskKind(kind: string): OrbState {
   switch (kind) {
     case "bash":
@@ -47,6 +49,8 @@ export function orbStateForTaskKind(kind: string): OrbState {
     case "agent":
     case "workflow":
       return "weaving";
+    case "mcp":
+      return "listening";
     default:
       return "working";
   }
@@ -54,13 +58,14 @@ export function orbStateForTaskKind(kind: string): OrbState {
 
 /** The ONE shape for a conversation whose turn is over but whose background work still runs
  *  (the sidebar's green "backgrounding" row): `weaving` as soon as a sub-agent or a workflow is
- *  among the running tasks, else `connecting` for shells / monitors, else `working`; `null` when
- *  nothing runs. Pure. */
+ *  among the running tasks, else `connecting` for shells / monitors, else `listening` for MCP
+ *  calls, else `working`; `null` when nothing runs. Pure. */
 export function orbStateForTaskKinds(kinds: readonly string[]): OrbState | null {
   if (kinds.length === 0) return null;
   const shapes = kinds.map(orbStateForTaskKind);
   if (shapes.includes("weaving")) return "weaving";
   if (shapes.includes("connecting")) return "connecting";
+  if (shapes.includes("listening")) return "listening";
   return "working";
 }
 

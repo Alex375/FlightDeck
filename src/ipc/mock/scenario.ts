@@ -2236,6 +2236,61 @@ export class ScenarioDriver {
     });
   }
 
+  /**
+   * Background-MCP-call demo (`?demo=mcptask`): an MCP tool call outlives the CLI's
+   * backgrounding threshold and moves to the background (`task_type:"mcp_task"`, captured
+   * live on 2.1.332 — fixture `capture_mcp_task_live.jsonl`). One call keeps running with the
+   * server's progress ticking (Stop button), a second one finishes a few seconds later.
+   * Exercises the pinned <McpBar> and stop_task end to end.
+   */
+  startMcpTask() {
+    this.reset();
+    this.bgTasks.clear();
+    this.emit.state({ ...this.busyState });
+    const call = (id: string, tool: string, input: { [key: string]: JsonValue }) =>
+      this.emit.item({
+        kind: "assistant_message",
+        id: `m_${id}`,
+        parent_tool_use_id: null,
+        blocks: [{ type: "tool_use", id, name: tool, input }],
+      });
+    const moved = (id: string, name: string, task: string) =>
+      this.emit.item({
+        kind: "tool_result",
+        tool_use_id: id,
+        content: `MCP tool "${name}" is still running after 120s. It was moved to the background as task ${task} and keeps running; you'll receive a notification with the result when it completes. You can keep working in the meantime. To stop it, use TaskStop with task_id "${task}". Note: it does not survive exiting this session.`,
+        is_error: false,
+        parent_tool_use_id: null,
+      });
+
+    this.step(200, () => call("toolu_mcp_export", "mcp__docs__export_report", { format: "pdf" }));
+    this.step(120, () => moved("toolu_mcp_export", "docs/export_report", "tk_mcp1"));
+    this.step(40, () =>
+      this.emitTask(taskOf({ task_id: "tk_mcp1", kind: "mcp", tool_use_id: "toolu_mcp_export", label: "docs/export_report", status: "running" })),
+    );
+    this.step(160, () => call("toolu_mcp_ci", "mcp__ci__run_pipeline", { branch: "dev" }));
+    this.step(120, () => moved("toolu_mcp_ci", "ci/run_pipeline", "tk_mcp2"));
+    this.step(40, () =>
+      this.emitTask(taskOf({ task_id: "tk_mcp2", kind: "mcp", tool_use_id: "toolu_mcp_ci", label: "ci/run_pipeline", status: "running", progress: "12% · checkout" })),
+    );
+    this.step(220, () =>
+      this.emit.item({ kind: "turn_result", subtype: "success", is_error: false, result: null, api_error_status: null, total_cost_usd: 0.004, num_turns: 1, duration_ms: 2400, duration_api_ms: 1800, ttft_ms: 500, usage: demoTurnUsage(1) }),
+    );
+    this.step(40, () => this.emit.state(idleState()));
+    // The server's own progress line ticks on the first call; the second one finishes.
+    const steps = ["8% · rendering page 3/40", "27% · rendering page 11/40", "53% · rendering page 21/40", "71% · rendering page 28/40"];
+    steps.forEach((progress, i) =>
+      this.step(900, () => {
+        const t = this.bgTasks.get("tk_mcp1");
+        if (t?.status === "running") this.emitTask({ ...t, progress });
+        if (i === 2) {
+          const ci = this.bgTasks.get("tk_mcp2");
+          if (ci?.status === "running") this.emitTask({ ...ci, status: "completed", summary: "ci/run_pipeline", duration_ms: 3100 });
+        }
+      }),
+    );
+  }
+
   /** Mock the `stop_task` command: re-emit a known background task as stopped, exactly
    *  as the core would after the CLI kills it (the bar reflects it). Kind-aware summary
    *  so a watch reads "Monitor … stopped" and a command "Background command … stopped". */
@@ -2245,7 +2300,9 @@ export class ScenarioDriver {
     const fallback =
       t.kind === "monitor"
         ? `Monitor "${t.label}" stopped`
-        : `Background command "${t.label}" stopped`;
+        : t.kind === "mcp"
+          ? `MCP call "${t.label}" stopped`
+          : `Background command "${t.label}" stopped`;
     const stopped: BackgroundTask = {
       ...t,
       status: "stopped",

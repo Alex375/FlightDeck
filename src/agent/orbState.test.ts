@@ -96,6 +96,11 @@ describe("orbStateForTaskKind", () => {
     expect(orbStateForTaskKind("workflow")).toBe("weaving");
     expect(orbStateForTaskKind("other")).toBe("working");
   });
+
+  it("gives a background MCP call `listening`, like the same call in the foreground", () => {
+    expect(orbStateForTaskKind("mcp")).toBe("listening");
+    expect(orbStateForTaskKind("mcp")).toBe(orbStateForTool("mcp__docs__export"));
+  });
 });
 
 describe("orbStateForTaskKinds (a backgrounding conversation's one shape)", () => {
@@ -108,6 +113,13 @@ describe("orbStateForTaskKinds (a backgrounding conversation's one shape)", () =
     expect(orbStateForTaskKinds(["workflow"])).toBe("weaving");
     expect(orbStateForTaskKinds(["bash", "monitor"])).toBe("connecting");
     expect(orbStateForTaskKinds(["other"])).toBe("working");
+  });
+
+  it("listens when only MCP calls run, but shells and sub-agents outrank them", () => {
+    expect(orbStateForTaskKinds(["mcp"])).toBe("listening");
+    expect(orbStateForTaskKinds(["mcp", "other"])).toBe("listening");
+    expect(orbStateForTaskKinds(["mcp", "bash"])).toBe("connecting");
+    expect(orbStateForTaskKinds(["mcp", "agent"])).toBe("weaving");
   });
 });
 

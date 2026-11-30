@@ -229,6 +229,26 @@ export const useBackgroundWorkflowTasks = (session: string): BackgroundTask[] =>
     useShallow((s) => orderWorkflowTasks(s.sessions[session] ?? EMPTY_TASKS)),
   );
 
+/**
+ * A conversation's RUNNING background MCP tool calls (`kind: "mcp"`, {@link isBackgroundActivity}),
+ * ordered by `task_id` (stable). The pinned <McpBar> lists exactly these; a finished call drops
+ * out (its result goes to the agent, not to a file the app could show). Pure (no hook) so it is
+ * unit-testable; the hook below wraps it. */
+export function orderMcpTasks(
+  tasks: Record<string, BackgroundTask>,
+): BackgroundTask[] {
+  return Object.values(tasks)
+    .filter((t) => t.kind === "mcp" && isBackgroundActivity(t))
+    .sort((a, b) => a.task_id.localeCompare(b.task_id));
+}
+
+/** A conversation's RUNNING background MCP calls, ordered for the pinned McpBar. Same
+ *  referential-stability guarantee as {@link useBackgroundBashTasks}. */
+export const useBackgroundMcpTasks = (session: string): BackgroundTask[] =>
+  useBackgroundTasksStore(
+    useShallow((s) => orderMcpTasks(s.sessions[session] ?? EMPTY_TASKS)),
+  );
+
 /** How many background tasks are currently RUNNING for a conversation. Drives the
  *  "backgrounding" agent status (idle main loop + live background work). A plain
  *  number → referentially stable, re-renders only when the count changes. */

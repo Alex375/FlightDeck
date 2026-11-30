@@ -5,6 +5,7 @@ import {
   isBackgroundActivity,
   runningCountFor,
   orderBashTasks,
+  orderMcpTasks,
   orderMonitorTasks,
   orderWorkflowTasks,
   runningCountsByConv,
@@ -229,6 +230,30 @@ describe("orderBashTasks", () => {
         ),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("orderMcpTasks", () => {
+  const map = (...ts: BackgroundTask[]): Record<string, BackgroundTask> =>
+    Object.fromEntries(ts.map((t) => [t.task_id, t]));
+
+  it("keeps only RUNNING background MCP calls, ordered by task id", () => {
+    const got = orderMcpTasks(
+      map(
+        task({ task_id: "z", kind: "mcp", status: "running", label: "probe/slow_job" }),
+        task({ task_id: "b", kind: "bash", status: "running" }),
+        task({ task_id: "m", kind: "monitor", status: "running" }),
+        task({ task_id: "done", kind: "mcp", status: "completed" }),
+        task({ task_id: "stopped", kind: "mcp", status: "stopped" }),
+        task({ task_id: "a", kind: "mcp", status: "running", label: "docs/export" }),
+      ),
+    );
+    expect(got.map((t) => t.task_id)).toEqual(["a", "z"]);
+  });
+
+  it("leaves out a call that is still in the foreground", () => {
+    const got = orderMcpTasks(map(task({ task_id: "fg", kind: "mcp", status: "running", backgrounded: false })));
+    expect(got).toEqual([]);
   });
 });
 

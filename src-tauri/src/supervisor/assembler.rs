@@ -1609,7 +1609,13 @@ impl Assembler {
             }
         }
         adopt_run_id(task, t.run_id.as_deref());
-        if t.description.is_some() {
+        if task.kind == BackgroundTaskKind::Mcp {
+            // An MCP task's `description` is its fixed `<server>/<tool>` name (already the
+            // label); the server's progress rides `summary`. No summary = no progress yet.
+            if t.summary.is_some() {
+                task.progress = t.summary.clone();
+            }
+        } else if t.description.is_some() {
             task.progress = t.description.clone();
         }
         let entries = workflow_entries(t.workflow_progress.as_ref());
@@ -1874,7 +1880,12 @@ impl Assembler {
                 continue;
             }
             let task = self.task_entry(&entry.task_id, entry.tool_use_id.as_deref());
-            let kind = daemon_task_kind(entry.kind.as_deref());
+            // The daemon's own classifier knows fewer producers than this build (it says
+            // "other" for an MCP task): fall back on the raw `task_type` it relays.
+            let kind = match daemon_task_kind(entry.kind.as_deref()) {
+                BackgroundTaskKind::Other => classify_task(entry.task_type.as_deref(), None),
+                kind => kind,
+            };
             if kind != BackgroundTaskKind::Other {
                 task.kind = kind;
             }
@@ -3131,6 +3142,9 @@ fn classify_task(task_type: Option<&str>, tool_name: Option<&str>) -> Background
         // Sent since ~2.1.29x (verified 2.1.293). Older binaries omitted the type, and the
         // `Workflow` tool name above still classifies those.
         Some("local_workflow") => BackgroundTaskKind::Workflow,
+        // A backgrounded MCP tool call (verified live on 2.1.332). Its tool name is the
+        // `mcp__<server>__<tool>` of the call, so only the type tells it apart.
+        Some("mcp_task") => BackgroundTaskKind::Mcp,
         _ => BackgroundTaskKind::Other,
     }
 }
@@ -5269,6 +5283,56 @@ mod tests {
     fn local_workflow_task_type_classifies_as_a_workflow() {
         assert_eq!(classify_task(Some("local_workflow"), None), BackgroundTaskKind::Workflow);
         assert_eq!(classify_task(None, Some("Workflow")), BackgroundTaskKind::Workflow);
+    }
+
+    // ---- MCP tasks (CLI 2.1.332, `CLAUDE_AUTO_BACKGROUND_TASKS=1`) ----------------------
+
+    /// Captured live on 2.1.332 with the app's spawn flags: a `probe/slow_job` MCP call that
+    /// outlived the backgrounding threshold, its server-progress ticks, then completion.
+    const CAPTURE_MCP_TASK_LIVE: &str = include_str!("fixtures/capture_mcp_task_live.jsonl");
+    /// Same call, stopped by a `stop_task` right after it moved to the background.
+    const CAPTURE_MCP_TASK_STOPPED_LIVE: &str = include_str!("fixtures/capture_mcp_task_stopped_live.jsonl");
+
+    fn last_task_events(events: &[SessionEvent]) -> Vec<&BackgroundTask> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::Task(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_backgrounded_mcp_call_is_an_mcp_task_with_the_servers_progress() {
+        let mut asm = Assembler::new();
+        let events = ingest_lines(&mut asm, CAPTURE_MCP_TASK_LIVE);
+        let tasks = last_task_events(&events);
+        let first = tasks.first().expect("a task event");
+        assert_eq!(first.kind, BackgroundTaskKind::Mcp);
+        assert_eq!(first.label.as_deref(), Some("probe/slow_job"));
+        assert_eq!(first.tool_use_id.as_deref(), Some("toolu_0198r5B6BkHKCSkiooKS9a5t"));
+        // While it runs, the bar shows the SERVER's progress, not the fixed `<server>/<tool>`.
+        let running = tasks.iter().rev().find(|t| t.status == BackgroundTaskStatus::Running).unwrap();
+        assert_eq!(running.progress.as_deref(), Some("40% · step 6/15"));
+        let last = tasks.last().unwrap();
+        assert_eq!(last.kind, BackgroundTaskKind::Mcp);
+        assert_eq!(last.status, BackgroundTaskStatus::Completed);
+    }
+
+    #[test]
+    fn a_stopped_mcp_task_settles_stopped() {
+        let mut asm = Assembler::new();
+        let events = ingest_lines(&mut asm, CAPTURE_MCP_TASK_STOPPED_LIVE);
+        let last = *last_task_events(&events).last().expect("a task event");
+        assert_eq!(last.kind, BackgroundTaskKind::Mcp);
+        assert_eq!(last.status, BackgroundTaskStatus::Stopped);
+    }
+
+    #[test]
+    fn mcp_task_type_classifies_as_mcp_whatever_the_tool_name() {
+        assert_eq!(classify_task(Some("mcp_task"), None), BackgroundTaskKind::Mcp);
+        assert_eq!(classify_task(Some("mcp_task"), Some("mcp__probe__slow_job")), BackgroundTaskKind::Mcp);
     }
 
     // ---- Background time limit (CLI 2.1.285+) -------------------------------------------

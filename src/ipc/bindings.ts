@@ -4176,6 +4176,14 @@ export type BackgroundTaskKind =
  */
 "monitor" | 
 /**
+ * An MCP tool call running in the background (`task_type:"mcp_task"`): a call still
+ * running after the CLI's threshold (2 min by default), or one the server runs as an
+ * MCP task. Labelled `<server>/<tool>`; its result goes to Claude, never to a file we
+ * can read. Only produced when the session was spawned with automatic backgrounding
+ * on (`CLAUDE_AUTO_BACKGROUND_TASKS`, see [`super::transport::SpawnConfig`]).
+ */
+"mcp" | 
+/**
  * A background task whose producer could not be classified yet.
  */
 "other"
@@ -7858,6 +7866,12 @@ allowBypassPermissions: boolean;
  * Code → Behavior).
  */
 denyInsteadOfPrompting: boolean; 
+/**
+ * Let a long MCP tool call (or an MCP task) and a long sub-agent move to the background
+ * instead of blocking the turn (Settings → Claude Code → Behavior). `#[serde(default)]` so
+ * an older front that does not send it spawns exactly as before.
+ */
+autoBackgroundTasks?: boolean; 
 /**
  * Advertise the in-process "flightdeck" MCP server to this session (Settings →
  * Control), giving its agent the app-piloting tools.

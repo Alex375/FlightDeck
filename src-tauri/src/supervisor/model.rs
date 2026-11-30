@@ -929,6 +929,12 @@ pub enum BackgroundTaskKind {
     Bash,
     /// A live watch launched by the `Monitor` tool.
     Monitor,
+    /// An MCP tool call running in the background (`task_type:"mcp_task"`): a call still
+    /// running after the CLI's threshold (2 min by default), or one the server runs as an
+    /// MCP task. Labelled `<server>/<tool>`; its result goes to Claude, never to a file we
+    /// can read. Only produced when the session was spawned with automatic backgrounding
+    /// on (`CLAUDE_AUTO_BACKGROUND_TASKS`, see [`super::transport::SpawnConfig`]).
+    Mcp,
     /// A background task whose producer could not be classified yet.
     Other,
 }
