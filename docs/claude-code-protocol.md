@@ -217,6 +217,22 @@ Subtypes: `init`, `status`, `compact_boundary`, `model_refusal_fallback`, `task_
   Fixtures: `supervisor/fixtures/capture_compact_{live,disk}.jsonl`.
 - **`task_started`** (`task_type==="local_agent"`), **`task_progress`**, **`task_notification`**
   — sub-agent lifecycle (§3.9). Exact field set medium-confidence (not in capture; see §7).
+- **Code Mode** (`confirmed` live, 2.1.332 — live test `transport_runs_a_real_code_mode_turn`). The
+  model writes JavaScript run by the `REPL` tool, which calls the other tools. In a piloted session
+  the CLI turns it on ONLY with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the FLAG settings
+  (`--settings={"env":{…}}`; the process env alone → refused `not_passed`) AND an Agent SDK
+  entrypoint (`CLAUDE_CODE_ENTRYPOINT=sdk-cli|sdk-ts|sdk-py`; `tosse-code` → refused `entrypoint`).
+  Both refusals are silent. No terminal opt-in is needed in that case.
+  - Live wire: NO `REPL` in `system/init.tools` and no `REPL` tool_use on stdout — only the calls the
+    script makes, as ordinary `tool_use`/`tool_result` whose ids start `toolu_cc_`. A call that needs
+    approval streams its `tool_use` first, then `can_use_tool` with the same `tool_use_id`.
+  - Disk: the transcript's first line of each run is `{"type":"repl-mode","replMode":true}` (an
+    ordinary session has none), and the `REPL` tool_use (`input.code`) + its result precede the inner
+    calls.
+  - `control_request{remote_control}` → `error: "Remote control isn't available in Code Mode
+    (experimental) yet…"`. `--resume` of a Code Mode session WITHOUT it → stderr `Failed to resume
+    session: This session was started in Code Mode…`, `result{subtype:"error_during_execution"}`,
+    exit 1. Side effects: `sdk-cli` drops the `Artifact*` tools; Code Mode drops `SendToProject*`.
 - **Background MCP calls** (`confirmed` live, 2.1.332 — fixtures
   `supervisor/fixtures/capture_mcp_task{,_stopped}_live.jsonl`). An MCP tool call still running
   after `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` (default 120000), or one the server runs as an MCP

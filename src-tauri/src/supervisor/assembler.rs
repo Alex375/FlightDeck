@@ -816,6 +816,12 @@ impl Assembler {
         self.state.bypass_available
     }
 
+    /// Seed [`SessionStatePayload::code_mode`] from the spawn (no event: the first state
+    /// emitted carries it).
+    pub fn seed_code_mode(&mut self, code_mode: bool) {
+        self.state.code_mode = code_mode;
+    }
+
     /// Reflect an acknowledged `reload_plugins`: the fresh plugin and sub-agent lists it
     /// carries (each `None` when the response has none — an older CLI — and then left as
     /// is). The skills are FORGOTTEN: the reload may have added or dropped a plugin's

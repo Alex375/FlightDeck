@@ -305,6 +305,13 @@ pub struct SpawnFlags {
     /// an older front that does not send it spawns exactly as before.
     #[serde(default)]
     pub auto_background_tasks: bool,
+    /// Start a NEW conversation in Code Mode (Settings → Claude Code → Behavior, experimental).
+    /// Only a local Claude spawn without `resume` reads it: a resumed session keeps whatever
+    /// mode it was started in (its transcript says — see `history::transcript_started_in_code_mode`),
+    /// since the CLI resumes a Code Mode session only in Code Mode, and ignores the switch for
+    /// one that was not.
+    #[serde(default)]
+    pub code_mode: bool,
     /// Advertise the in-process "flightdeck" MCP server to this session (Settings →
     /// Control), giving its agent the app-piloting tools.
     pub app_control: bool,
@@ -466,6 +473,7 @@ pub async fn spawn_session(
         allow_bypass_permissions,
         deny_instead_of_prompting,
         auto_background_tasks,
+        code_mode,
         app_control,
         claude_account_id,
         conversation_title,
@@ -510,6 +518,16 @@ pub async fn spawn_session(
     cfg.allow_bypass_permissions = allow_bypass_permissions;
     cfg.deny_instead_of_prompting = deny_instead_of_prompting;
     cfg.auto_background_tasks = auto_background_tasks;
+    // Code Mode is fixed by the session's FIRST run: a resume follows its transcript (the CLI
+    // refuses to resume a Code Mode session without it), a new session follows the switch.
+    // Local Claude only — a server's daemon launches `claude` in a way that refuses it, and
+    // Codex has no such mode.
+    cfg.code_mode = matches!(backend, Backend::Claude)
+        && remote_machine.is_none()
+        && match cfg.resume.as_deref() {
+            Some(session_id) => crate::supervisor::history::transcript_started_in_code_mode(session_id),
+            None => code_mode,
+        };
     // Held from resolving the account slot until the session is REGISTERED below, so a
     // concurrent account removal either runs before we resolve (→ "unknown account" here)
     // or sees this session in the registry and refuses. Nothing below awaits, so a queued
@@ -683,6 +701,7 @@ pub async fn spawn_session(
         session_overrides,
         prompt_suggestions,
         permission_pick_pending,
+        code_mode: cfg.code_mode,
     };
     let snapshot: Arc<Mutex<crate::ipc::events::SessionSnapshot>> = Arc::default();
     let emitter = Arc::new(TauriEmitter {

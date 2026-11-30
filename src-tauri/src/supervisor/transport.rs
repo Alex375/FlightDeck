@@ -230,6 +230,19 @@ pub struct SpawnConfig {
     /// user opted in (Settings → Claude Code → Behavior). A `--settings` token rather than
     /// a process env var so it reaches a server's daemon with the rest of the argv.
     pub auto_background_tasks: bool,
+    /// Run this process in Code Mode (CLI ≥ 2.1.323, experimental): the model writes
+    /// JavaScript that makes several tool calls in one step. A LOCAL spawn only. In a piloted
+    /// session the CLI turns it on ONLY when (verified live on 2.1.332):
+    ///  - `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` comes from the FLAG settings (`--settings`
+    ///    env block) — the process env alone is refused (`not_passed`);
+    ///  - the entrypoint is an Agent SDK one (`sdk-cli`/`sdk-ts`/`sdk-py`) — `tosse-code` is
+    ///    refused (`entrypoint`), so this spawn announces itself as `sdk-cli`.
+    /// Both refusals are SILENT (the session just runs with the ordinary tools). Side effects
+    /// of `sdk-cli`: the `Artifact` tools are not offered; of Code Mode: no Remote Control
+    /// (refused with an error), no `SendToProject*`. A session started in Code Mode can be
+    /// resumed ONLY in Code Mode — the caller turns it on for such a resume
+    /// (`history::transcript_started_in_code_mode`).
+    pub code_mode: bool,
     /// When set, this session runs on a REMOTE host: ssh executes `flightdeckd
     /// attach`, and the DAEMON on the server owns the actual `claude` process —
     /// detached from this connection, so a network cut never kills the session.
@@ -415,6 +428,7 @@ impl SpawnConfig {
             allow_bypass_permissions: false,
             deny_instead_of_prompting: false,
             auto_background_tasks: false,
+            code_mode: false,
             remote: None,
             attach: None,
             attach_deadline: ATTACH_DEADLINE,
@@ -466,12 +480,33 @@ fn flag_settings(cfg: &SpawnConfig) -> Option<String> {
     if cfg.deny_instead_of_prompting {
         settings.insert("permissions".into(), json!({ "denyInsteadOfPrompting": true }));
     }
+    let mut env = serde_json::Map::new();
     if cfg.auto_background_tasks {
         // Read by the CLI as if set in its environment (verified live on 2.1.332: an MCP
         // call then moves to the background as `task_type:"mcp_task"`).
-        settings.insert("env".into(), json!({ "CLAUDE_AUTO_BACKGROUND_TASKS": "1" }));
+        env.insert("CLAUDE_AUTO_BACKGROUND_TASKS".into(), json!("1"));
+    }
+    if cfg.code_mode && cfg.remote.is_none() {
+        // Code Mode is honoured in a piloted session only from the flag settings (see
+        // `SpawnConfig::code_mode`). Never for a server's daemon: it launches `claude` as
+        // `tosse-code`, which refuses it.
+        env.insert("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE".into(), json!("1"));
+    }
+    if !env.is_empty() {
+        settings.insert("env".into(), Value::Object(env));
     }
     (!settings.is_empty()).then(|| Value::Object(settings).to_string())
+}
+
+/// The `CLAUDE_CODE_ENTRYPOINT` a LOCAL spawn announces: `tosse-code`, except in Code Mode,
+/// which the CLI runs in a piloted session only under an Agent SDK entrypoint (see
+/// [`SpawnConfig::code_mode`]) — `sdk-cli`, the one it picks itself for `claude -p`.
+fn local_entrypoint(cfg: &SpawnConfig) -> &'static str {
+    if cfg.code_mode {
+        "sdk-cli"
+    } else {
+        "tosse-code"
+    }
 }
 
 /// Build the `claude` argv (everything after the binary) from a [`SpawnConfig`].
@@ -1482,7 +1517,7 @@ impl Transport {
             let mut cmd = Command::new(resolve_bin(&cfg.claude_bin));
             cmd.args(&args)
                 .current_dir(&cfg.cwd)
-                .env("CLAUDE_CODE_ENTRYPOINT", "tosse-code")
+                .env("CLAUDE_CODE_ENTRYPOINT", local_entrypoint(&cfg))
                 .env("MCP_CONNECTION_NONBLOCKING", "true")
                 .env("CLAUDE_CODE_ENABLE_TASKS", "0")
                 // Turn on the binary's file checkpointing so `rewind_files` can restore
@@ -2386,6 +2421,29 @@ mod tests {
         cfg.auto_background_tasks = true;
         let args = build_claude_args(&cfg);
         assert!(args.iter().any(|s| s == r#"--settings={"env":{"CLAUDE_AUTO_BACKGROUND_TASKS":"1"}}"#), "{args:?}");
+    }
+
+    #[test]
+    fn code_mode_rides_the_settings_env_block_and_the_sdk_entrypoint() {
+        let mut cfg = SpawnConfig::new("/work/demo");
+        assert_eq!(local_entrypoint(&cfg), "tosse-code");
+        cfg.code_mode = true;
+        cfg.auto_background_tasks = true;
+        assert_eq!(local_entrypoint(&cfg), "sdk-cli");
+        let args = build_claude_args(&cfg);
+        let token = args.iter().find(|s| s.starts_with("--settings=")).expect("a settings token");
+        let value: Value = serde_json::from_str(token.trim_start_matches("--settings=")).unwrap();
+        assert_eq!(value["env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"], json!("1"));
+        assert_eq!(value["env"]["CLAUDE_AUTO_BACKGROUND_TASKS"], json!("1"));
+    }
+
+    /// A server's daemon launches `claude` as `tosse-code`, which refuses Code Mode: never ask.
+    #[test]
+    fn code_mode_is_never_asked_of_a_remote_spawn() {
+        let mut cfg = SpawnConfig::new("/home/u/demo");
+        cfg.code_mode = true;
+        cfg.remote = Some(test_remote_target("flightdeckd"));
+        assert!(!build_claude_args(&cfg).iter().any(|s| s.contains("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")));
     }
 
     /// The CLI reads ONE flag-settings source: two opt-ins must merge into a single token.
@@ -4500,6 +4558,58 @@ done
         assert!(saw_init, "expected a system/init message");
         assert!(saw_assistant_text, "expected the assistant to stream 'hello world'");
         assert_eq!(result_ok, Some(true), "expected a successful result");
+    }
+
+    /// Live check of the Code Mode spawn: `SpawnConfig.code_mode` must really start the CLI in
+    /// Code Mode — both of its silent refusals (`entrypoint`, `not_passed`) look exactly like an
+    /// ordinary session on the wire. The only live trace of the mode is the id of a call a
+    /// script makes: `toolu_cc_…` instead of `toolu_…`. Run it with a CLEAN environment (no
+    /// `CLAUDECODE`/`CLAUDE_CODE_CHILD_SESSION` inherited from an agent session, which the CLI
+    /// reads as a child session):
+    ///   env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ID \
+    ///     cargo test --lib -- --ignored transport_runs_a_real_code_mode_turn --nocapture
+    #[tokio::test]
+    #[ignore = "spawns the real claude binary in Code Mode (network + auth + quota)"]
+    async fn transport_runs_a_real_code_mode_turn() {
+        let dir = std::env::temp_dir().join(format!("tosse-code-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "alpha beta gamma\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "delta epsilon\n").unwrap();
+        let mut cfg = SpawnConfig::new(&dir);
+        cfg.code_mode = true;
+        cfg.model = Some("haiku".into());
+        cfg.allowed_tools = vec!["Read".into(), "Bash".into()];
+        let (mut transport, mut rx) = Transport::spawn(cfg).expect("claude should spawn");
+        transport
+            .send_user_text("Use your tools to count the words in a.txt and b.txt, then give the total. Be brief.")
+            .expect("send should queue");
+
+        let mut code_mode_calls = 0;
+        let mut ordinary_calls = 0;
+        let mut result_ok: Option<bool> = None;
+        let drain = async {
+            while let Some(msg) = rx.recv().await {
+                match &msg {
+                    CliMessage::Assistant(a) => {
+                        let line = a.message.to_string();
+                        code_mode_calls += line.matches("\"id\":\"toolu_cc_").count();
+                        ordinary_calls += line.matches("\"type\":\"tool_use\"").count();
+                    }
+                    CliMessage::Result(r) => {
+                        result_ok = Some(!r.is_error);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(120), drain).await.expect("turn should complete");
+        transport.shutdown(false).await;
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(result_ok, Some(true), "expected a successful result");
+        assert!(ordinary_calls > 0, "the model was asked to use its tools");
+        assert_eq!(code_mode_calls, ordinary_calls, "every call should come from a Code Mode script");
     }
 
     /// Live end-to-end REMOTE transport check: the exact app code path for a remote

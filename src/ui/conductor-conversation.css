@@ -1499,6 +1499,12 @@ button.cv-handback-row:focus-visible .cv-handback-go,
   font-size:10.5px; letter-spacing:.02em;
   color:var(--wf-accent); background:color-mix(in srgb, var(--wf-accent) 13%, transparent);
 }
+/* Code Mode's mark in the composer (in Remote control's slot, which Code Mode refuses):
+   a static, accent-tinted chip — informative, not a control. */
+.cv-codemode-wrap { display:inline-flex; }
+.cv-codemode-mark { cursor:default; color:var(--wf-accent); }
+.cv-codemode-mark:hover { background:transparent; }
+
 /* A background MCP call (<McpBar>): same row as a Monitor, but nothing to open — the
    result goes to the agent — plus the server's own progress line before the tag. */
 .cv-mcprow-main { cursor:default; }

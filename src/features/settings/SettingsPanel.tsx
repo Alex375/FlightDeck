@@ -504,6 +504,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                     <OutputStylePrefs />
                     <PermissionPrefs />
                     <LongRunningWorkPrefs />
+                    <CodeModePrefs />
                   </>
                 )}
                 {claudeCodeSub === "helpers" && <ClaudeCodeHelpers />}
@@ -1621,6 +1622,44 @@ function LongRunningWorkPrefs() {
         checked={autoBackground}
         onChange={(v) => set({ autoBackgroundTasks: v })}
         label="Move long tasks to the background"
+      />
+    </SettingsGroup>
+  );
+}
+
+/** The first `claude` with Code Mode. */
+const CODE_MODE_MIN_CLI = "2.1.323";
+
+/** Code Mode (Claude Code → Behavior, experimental): start NEW conversations in the CLI's mode
+ *  where Claude writes JavaScript that makes several tool calls in one step. Read at a fresh
+ *  spawn only — the mode is fixed by a session's first run (the core follows the transcript on
+ *  a resume), so turning it on or off never touches a conversation that already ran. */
+function CodeModePrefs() {
+  const codeMode = usePermissionPrefs((s) => s.codeMode);
+  const set = usePermissionPrefs((s) => s.set);
+  const installedCli = useClaudeCliUpdate((s) => s.status?.installed_version ?? null);
+  // An older `claude` has no Code Mode: the switch would promise something it can't do.
+  const unsupported = !!installedCli && cliAtLeast(installedCli, CODE_MODE_MIN_CLI) === false;
+  return (
+    <SettingsGroup title="Code Mode (experimental)" icon="code">
+      <ToggleRow
+        title="Start new conversations in Code Mode"
+        hint={
+          <>
+            Claude writes <strong>JavaScript that makes several tool calls in one step</strong>{" "}
+            (search, filter, edit, run the tests) instead of one call at a time. You still see each
+            call and approve it as usual. A conversation keeps the mode it started in for its whole
+            life, so this only affects conversations started afterwards, on this Mac. Needs Opus,
+            Sonnet or Haiku 5.5, or Fable 5.2. In Code Mode there is{" "}
+            <strong>no remote control and no Artifact tool</strong>, and Claude Code may change or
+            remove the mode in any release. <strong>Off by default.</strong>
+            {unsupported ? ` Needs Claude Code ${CODE_MODE_MIN_CLI} or later; this Mac runs ${installedCli}.` : null}
+          </>
+        }
+        checked={codeMode}
+        onChange={(v) => set({ codeMode: v })}
+        disabled={unsupported && !codeMode}
+        label="Start new conversations in Code Mode"
       />
     </SettingsGroup>
   );

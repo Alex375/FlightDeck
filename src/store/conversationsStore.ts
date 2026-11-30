@@ -49,7 +49,12 @@ import { isServerBusyError } from "../features/settings/serverBootstrapModel";
 import { useAppErrors } from "./appErrors";
 import { rewindForkUnavailable, serverLabel } from "./remoteGates";
 import { announceFolderRoutingRepair } from "./folderRouting";
-import { autoBackgroundTasksEnabled, bypassPermissionsAllowed, denyInsteadOfPromptingEnabled } from "./permissions";
+import {
+  autoBackgroundTasksEnabled,
+  bypassPermissionsAllowed,
+  codeModeForNewConversations,
+  denyInsteadOfPromptingEnabled,
+} from "./permissions";
 import { agentServerEnabled } from "./appControl";
 import { beginAppStop, endAppStop } from "./stopIntent";
 import { markConversationsBooted } from "./bootSignal";
@@ -2187,6 +2192,9 @@ export async function ensureConversationSession(
     const allowBypass = bypassPermissionsAllowed();
     const denyInsteadOfPrompting = denyInsteadOfPromptingEnabled();
     const autoBackgroundTasks = autoBackgroundTasksEnabled();
+    // Code Mode for a NEW Claude session (the core ignores it on a resume, which keeps the mode
+    // the session started in, and on a server folder, whose daemon can't run it).
+    const codeMode = atSpawn.kind === "claude" && codeModeForNewConversations();
     // Same spawn-time read for the app-control policy: whether THIS session
     // advertises the in-process "flightdeck" MCP server (Settings → Control).
     const appControl = agentServerEnabled();
@@ -2219,6 +2227,7 @@ export async function ensureConversationSession(
         allowBypassPermissions: allowBypass,
         denyInsteadOfPrompting,
         autoBackgroundTasks,
+        codeMode,
         appControl,
         claudeAccountId,
         conversationTitle,
@@ -2281,6 +2290,7 @@ export async function ensureConversationSession(
             allowBypassPermissions: allowBypass,
             denyInsteadOfPrompting,
             autoBackgroundTasks,
+            codeMode,
             appControl,
             // Same account too: a lost worktree must not silently change identity.
             claudeAccountId,

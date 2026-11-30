@@ -75,6 +75,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { title: "Allow Bypass permissions mode", section: "claudeCode", sub: "behavior", group: "Permissions", keywords: "dangerously skip permissions bypass yolo" },
   { title: "Refuse tools instead of asking", section: "claudeCode", sub: "behavior", group: "Permissions", keywords: "deny instead of prompting refuse approval unattended autonomous permission refuser demander autorisation" },
   { title: "Move long tasks to the background", section: "claudeCode", sub: "behavior", group: "Long-running work", keywords: "mcp task tool call background backgrounding auto long running slow sub-agent subagent arriere-plan fond tache longue lente CLAUDE_AUTO_BACKGROUND_TASKS" },
+  { title: "Start new conversations in Code Mode", section: "claudeCode", sub: "behavior", group: "Code Mode (experimental)", keywords: "code mode experimental javascript repl script tool calls one step scripts mode code experimental" },
   { title: "Output style", section: "claudeCode", sub: "behavior", group: "Output style", keywords: "writing tone concise explanatory style sortie ton" },
   { title: `Keep the ${MACHINE} awake`, section: "general", sub: "system", group: "Caffeinate", keywords: "sleep veille caffeinate energy" },
   { title: "Closed-lid authorization", section: "general", sub: "system", group: "Caffeinate", keywords: "lid closed capot fermé night watch insomnia pmset disablesleep sudo admin password autorisation" },

@@ -185,6 +185,46 @@ pub fn load_history(session_id: &str) -> Vec<ConversationItem> {
     }
 }
 
+/// Whether `session_id`'s transcript (on THIS Mac) is a session started in Code Mode — one
+/// the CLI resumes ONLY in Code Mode ("Failed to resume session: This session was started in
+/// Code Mode…", exit 1, verified on 2.1.332). The CLI writes `{"type":"repl-mode",
+/// "replMode":true}` as the FIRST line of each run of such a session (and none at all for an
+/// ordinary one), so a short scan of the head settles it. `false` when the transcript cannot
+/// be found or read: an ordinary spawn is the safe default (the CLI's own refusal then names
+/// the cause on stderr).
+pub fn transcript_started_in_code_mode(session_id: &str) -> bool {
+    claude_config_dir()
+        .and_then(|config| find_transcript(&config, session_id))
+        .is_some_and(|path| code_mode_marker_in(&path))
+}
+
+/// How much of a transcript's head [`code_mode_marker_in`] reads: the marker is the first
+/// line of a run, so a session's opening lines are enough.
+const CODE_MODE_SCAN_LINES: usize = 64;
+
+/// The testable core of [`transcript_started_in_code_mode`]: the first `repl-mode` line within
+/// the head decides. A substring pre-filter keeps the scan to one parse.
+fn code_mode_marker_in(path: &Path) -> bool {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    for line in std::io::BufReader::new(file).lines().take(CODE_MODE_SCAN_LINES) {
+        let Ok(line) = line else {
+            return false;
+        };
+        if !line.contains("\"repl-mode\"") {
+            continue;
+        }
+        return serde_json::from_str::<Value>(&line)
+            .ok()
+            .filter(|v| v.get("type").and_then(Value::as_str) == Some("repl-mode"))
+            .and_then(|v| v.get("replMode").and_then(Value::as_bool))
+            .unwrap_or(false);
+    }
+    false
+}
+
 /// The mtime (Unix ms) of `session_id`'s transcript file, or `None` if it can't
 /// be located/stat'd. Claude rewrites the transcript on every message, so its
 /// mtime is a reliable proxy for "time of the last message" — used to backfill
@@ -2301,6 +2341,41 @@ mod tests {
     use super::*;
     use crate::supervisor::model::NormalizedBlock;
     use std::io::Write;
+
+    /// The head of a real Code Mode transcript (2.1.332): the `repl-mode` marker opens it.
+    /// An ordinary session has no such line at all.
+    #[test]
+    fn code_mode_marker_is_read_from_the_transcript_head() {
+        let base = std::env::temp_dir().join(format!("tosse-hist-codemode-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let write = |name: &str, lines: &[&str]| {
+            let path = base.join(name);
+            std::fs::write(&path, lines.join("\n")).unwrap();
+            path
+        };
+        let code_mode = write(
+            "cm.jsonl",
+            &[
+                r#"{"type":"repl-mode","replMode":true,"sessionId":"245e5b77-010f-44a5-82e7-4be1dbfaab39"}"#,
+                r#"{"type":"session-owner","sessionId":"245e5b77-010f-44a5-82e7-4be1dbfaab39"}"#,
+                r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"count words"}}"#,
+            ],
+        );
+        let ordinary = write(
+            "plain.jsonl",
+            &[
+                r#"{"type":"session-owner","sessionId":"d1ce047e-03cc-4b43-ba55-da2cac01edf5"}"#,
+                r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"talk about repl-mode"}}"#,
+            ],
+        );
+        let switched_off = write("off.jsonl", &[r#"{"type":"repl-mode","replMode":false}"#]);
+        let results =
+            (code_mode_marker_in(&code_mode), code_mode_marker_in(&ordinary), code_mode_marker_in(&switched_off));
+        let missing = code_mode_marker_in(&base.join("nope.jsonl"));
+        std::fs::remove_dir_all(&base).ok();
+        assert_eq!(results, (true, false, false));
+        assert!(!missing, "an unreadable transcript is an ordinary spawn");
+    }
 
     /// Write a transcript fixture into a fake config dir and load it back through
     /// the glob-by-session-id path, asserting the normalized items match a real

@@ -186,6 +186,8 @@ pub struct InitialControls {
     /// that already ran is found in is kept (see `SessionCore::adopt_live_mode`). The front keeps the
     /// mark until [`SessionEvent::PermissionModeSettled`] clears it.
     pub permission_pick_pending: bool,
+    /// The process runs in Code Mode (see `SpawnConfig::code_mode`): shown on the state.
+    pub code_mode: bool,
 }
 
 /// What an outbound control_request was, so its ack can be routed (spec §4.1). We
@@ -3114,6 +3116,7 @@ impl SessionCore {
             initial.permission_mode.clone(),
             initial.ultracode,
         );
+        assembler.seed_code_mode(initial.code_mode);
         Self {
             id,
             emitter,

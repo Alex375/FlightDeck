@@ -50,12 +50,22 @@ export interface PermissionPrefs {
    *
    *  OFF by default: it changes when a turn ends. */
   autoBackgroundTasks: boolean;
+  /** Start NEW local Claude conversations in Code Mode (CLI ≥ 2.1.323, experimental): the model
+   *  writes JavaScript that makes several tool calls in one step. Read at a fresh spawn only —
+   *  the mode is fixed by a session's first run (the CLI resumes a Code Mode session only in
+   *  Code Mode, and ignores the switch for one that was not), and the core follows the
+   *  transcript on a resume (`history::transcript_started_in_code_mode`).
+   *
+   *  OFF by default: experimental, and such a conversation has no Remote Control and no
+   *  Artifact tool (the CLI runs Code Mode only as an Agent SDK host). */
+  codeMode: boolean;
 }
 
 const DEFAULTS: PermissionPrefs = {
   allowBypassPermissions: false,
   denyInsteadOfPrompting: false,
   autoBackgroundTasks: false,
+  codeMode: false,
 };
 
 function load(): PermissionPrefs {
@@ -90,6 +100,7 @@ export const usePermissionPrefs = create<PermissionState>((set) => ({
         allowBypassPermissions: patch.allowBypassPermissions ?? s.allowBypassPermissions,
         denyInsteadOfPrompting: patch.denyInsteadOfPrompting ?? s.denyInsteadOfPrompting,
         autoBackgroundTasks: patch.autoBackgroundTasks ?? s.autoBackgroundTasks,
+        codeMode: patch.codeMode ?? s.codeMode,
       };
       save(next);
       return next;
@@ -109,6 +120,11 @@ export function denyInsteadOfPromptingEnabled(): boolean {
 /** Read "move long tasks to the background" outside React (spawn path). */
 export function autoBackgroundTasksEnabled(): boolean {
   return usePermissionPrefs.getState().autoBackgroundTasks;
+}
+
+/** Read "start new conversations in Code Mode" outside React (spawn path). */
+export function codeModeForNewConversations(): boolean {
+  return usePermissionPrefs.getState().codeMode;
 }
 
 /** Why "Bypass permissions" cannot be picked for a conversation right now — a short
