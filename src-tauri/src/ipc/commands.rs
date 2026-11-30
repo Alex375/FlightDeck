@@ -300,6 +300,11 @@ pub struct SpawnFlags {
     /// Refuse a tool call that would wait for approval instead of asking (Settings → Claude
     /// Code → Behavior).
     pub deny_instead_of_prompting: bool,
+    /// Let a long MCP tool call (or an MCP task) and a long sub-agent move to the background
+    /// instead of blocking the turn (Settings → Claude Code → Behavior). `#[serde(default)]` so
+    /// an older front that does not send it spawns exactly as before.
+    #[serde(default)]
+    pub auto_background_tasks: bool,
     /// Advertise the in-process "flightdeck" MCP server to this session (Settings →
     /// Control), giving its agent the app-piloting tools.
     pub app_control: bool,
@@ -460,6 +465,7 @@ pub async fn spawn_session(
         ultracode,
         allow_bypass_permissions,
         deny_instead_of_prompting,
+        auto_background_tasks,
         app_control,
         claude_account_id,
         conversation_title,
@@ -503,6 +509,7 @@ pub async fn spawn_session(
     cfg.resume = resume;
     cfg.allow_bypass_permissions = allow_bypass_permissions;
     cfg.deny_instead_of_prompting = deny_instead_of_prompting;
+    cfg.auto_background_tasks = auto_background_tasks;
     // Held from resolving the account slot until the session is REGISTERED below, so a
     // concurrent account removal either runs before we resolve (→ "unknown account" here)
     // or sees this session in the registry and refuses. Nothing below awaits, so a queued

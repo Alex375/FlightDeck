@@ -503,6 +503,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                   <>
                     <OutputStylePrefs />
                     <PermissionPrefs />
+                    <LongRunningWorkPrefs />
                   </>
                 )}
                 {claudeCodeSub === "helpers" && <ClaudeCodeHelpers />}
@@ -1589,6 +1590,37 @@ function PermissionPrefs() {
         onChange={(v) => set({ denyInsteadOfPrompting: v })}
         disabled={denyUnsupported && !denyInstead}
         label="Refuse tools instead of asking"
+      />
+    </SettingsGroup>
+  );
+}
+
+/** Long-running work (Claude Code → Behavior): let a long MCP tool call — or a job the MCP
+ *  server runs as a task — and a long sub-agent move to the background instead of holding the
+ *  turn. A SPAWN setting (`CLAUDE_AUTO_BACKGROUND_TASKS` in the `--settings` token), so it
+ *  reaches conversations started afterwards. The CLI ties sub-agents and MCP calls to the one
+ *  variable: the hint says both, so turning it on never surprises. */
+function LongRunningWorkPrefs() {
+  const autoBackground = usePermissionPrefs((s) => s.autoBackgroundTasks);
+  const set = usePermissionPrefs((s) => s.set);
+  return (
+    <SettingsGroup title="Long-running work" icon="clock">
+      <ToggleRow
+        title="Move long tasks to the background"
+        hint={
+          <>
+            An <strong>MCP tool call</strong> still running after 2 minutes — or a job the MCP
+            server runs as a task — moves to the background, so the agent keeps working instead of
+            waiting. It shows above the composer with the server's progress and a Stop button, and
+            the agent picks up its result when it ends. A <strong>sub-agent</strong> still running
+            after about 2 minutes moves to the background the same way (Claude Code ties the two
+            together). Only conversations started afterwards are affected (restart a running
+            one). <strong>Off by default.</strong>
+          </>
+        }
+        checked={autoBackground}
+        onChange={(v) => set({ autoBackgroundTasks: v })}
+        label="Move long tasks to the background"
       />
     </SettingsGroup>
   );

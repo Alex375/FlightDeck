@@ -221,6 +221,15 @@ pub struct SpawnConfig {
     /// Code → Behavior). A spawn flag rather than `~/.claude/settings.json`, so the same user's
     /// terminal sessions keep asking.
     pub deny_instead_of_prompting: bool,
+    /// Turn on the CLI's automatic backgrounding (`CLAUDE_AUTO_BACKGROUND_TASKS=1`, carried
+    /// in the `--settings` env block): an MCP tool call still running after 2 minutes, or
+    /// one the server runs as an MCP task, moves to the background (`task_type:"mcp_task"`)
+    /// and a sub-agent still running after ~2 minutes does too. A piloted session has it
+    /// OFF without this (verified in the 2.1.332 binary: the gate reads the variable only
+    /// when the session is not interactive) — the call then blocks the turn. Off unless the
+    /// user opted in (Settings → Claude Code → Behavior). A `--settings` token rather than
+    /// a process env var so it reaches a server's daemon with the rest of the argv.
+    pub auto_background_tasks: bool,
     /// When set, this session runs on a REMOTE host: ssh executes `flightdeckd
     /// attach`, and the DAEMON on the server owns the actual `claude` process —
     /// detached from this connection, so a network cut never kills the session.
@@ -405,6 +414,7 @@ impl SpawnConfig {
             permission_mode: None,
             allow_bypass_permissions: false,
             deny_instead_of_prompting: false,
+            auto_background_tasks: false,
             remote: None,
             attach: None,
             attach_deadline: ATTACH_DEADLINE,
@@ -446,6 +456,23 @@ fn resolve_ssh_bin() -> String {
 /// one — see the C9 task report).
 #[cfg(test)]
 pub(crate) static SSH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The ONE `--settings` JSON this spawn passes, or `None` when no option needs it. The CLI
+/// keeps a single flag-settings source, so every option that rides `--settings` must be
+/// merged into this one object (two `--settings` tokens would not add up). Serialized
+/// compact, as ONE argv token: the daemon's argv rewriting keeps a `=`-joined value whole.
+fn flag_settings(cfg: &SpawnConfig) -> Option<String> {
+    let mut settings = serde_json::Map::new();
+    if cfg.deny_instead_of_prompting {
+        settings.insert("permissions".into(), json!({ "denyInsteadOfPrompting": true }));
+    }
+    if cfg.auto_background_tasks {
+        // Read by the CLI as if set in its environment (verified live on 2.1.332: an MCP
+        // call then moves to the background as `task_type:"mcp_task"`).
+        settings.insert("env".into(), json!({ "CLAUDE_AUTO_BACKGROUND_TASKS": "1" }));
+    }
+    (!settings.is_empty()).then(|| Value::Object(settings).to_string())
+}
 
 /// Build the `claude` argv (everything after the binary) from a [`SpawnConfig`].
 /// Shared verbatim by the local and remote launchers: the SAME flags must run
@@ -507,8 +534,8 @@ fn build_claude_args(cfg: &SpawnConfig) -> Vec<String> {
     if cfg.allow_bypass_permissions {
         a.push("--allow-dangerously-skip-permissions".into());
     }
-    if cfg.deny_instead_of_prompting {
-        a.push(r#"--settings={"permissions":{"denyInsteadOfPrompting":true}}"#.into());
+    if let Some(settings) = flag_settings(cfg) {
+        a.push(format!("--settings={settings}"));
     }
     // `=` joined, ONE token: a value is never read as a flag of its own, whatever it starts
     // with — and the daemon's argv rewriting (`flightdeckd/src/session.rs`) keeps it whole.
@@ -2351,6 +2378,28 @@ mod tests {
         cfg.deny_instead_of_prompting = true;
         let args = build_claude_args(&cfg);
         assert!(args.iter().any(|s| s == r#"--settings={"permissions":{"denyInsteadOfPrompting":true}}"#), "{args:?}");
+    }
+
+    #[test]
+    fn auto_background_tasks_rides_the_settings_env_block() {
+        let mut cfg = SpawnConfig::new("/work/demo");
+        cfg.auto_background_tasks = true;
+        let args = build_claude_args(&cfg);
+        assert!(args.iter().any(|s| s == r#"--settings={"env":{"CLAUDE_AUTO_BACKGROUND_TASKS":"1"}}"#), "{args:?}");
+    }
+
+    /// The CLI reads ONE flag-settings source: two opt-ins must merge into a single token.
+    #[test]
+    fn settings_options_merge_into_one_token() {
+        let mut cfg = SpawnConfig::new("/work/demo");
+        cfg.deny_instead_of_prompting = true;
+        cfg.auto_background_tasks = true;
+        let args = build_claude_args(&cfg);
+        let tokens: Vec<&String> = args.iter().filter(|s| s.starts_with("--settings")).collect();
+        assert_eq!(tokens.len(), 1, "{args:?}");
+        let value: Value = serde_json::from_str(tokens[0].trim_start_matches("--settings=")).unwrap();
+        assert_eq!(value["permissions"]["denyInsteadOfPrompting"], json!(true));
+        assert_eq!(value["env"]["CLAUDE_AUTO_BACKGROUND_TASKS"], json!("1"));
     }
 
     #[test]

@@ -2247,6 +2247,7 @@ export const mockCommands = {
     else if (demo === "shell") driver.startShell();
     else if (demo === "wake") driver.startWake();
     else if (demo === "monitor") driver.startMonitor();
+    else if (demo === "mcptask") driver.startMcpTask();
     else if (demo === "workflow") driver.startWorkflow();
     else if (demo === "agentmsg") driver.startAgentMessage();
     else if (demo === "tosse") driver.startTosse();

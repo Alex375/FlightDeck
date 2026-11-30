@@ -49,7 +49,7 @@ import { isServerBusyError } from "../features/settings/serverBootstrapModel";
 import { useAppErrors } from "./appErrors";
 import { rewindForkUnavailable, serverLabel } from "./remoteGates";
 import { announceFolderRoutingRepair } from "./folderRouting";
-import { bypassPermissionsAllowed, denyInsteadOfPromptingEnabled } from "./permissions";
+import { autoBackgroundTasksEnabled, bypassPermissionsAllowed, denyInsteadOfPromptingEnabled } from "./permissions";
 import { agentServerEnabled } from "./appControl";
 import { beginAppStop, endAppStop } from "./stopIntent";
 import { markConversationsBooted } from "./bootSignal";
@@ -2186,6 +2186,7 @@ export async function ensureConversationSession(
     // can actually honour.
     const allowBypass = bypassPermissionsAllowed();
     const denyInsteadOfPrompting = denyInsteadOfPromptingEnabled();
+    const autoBackgroundTasks = autoBackgroundTasksEnabled();
     // Same spawn-time read for the app-control policy: whether THIS session
     // advertises the in-process "flightdeck" MCP server (Settings → Control).
     const appControl = agentServerEnabled();
@@ -2217,6 +2218,7 @@ export async function ensureConversationSession(
         ultracode: atSpawn.ultracode,
         allowBypassPermissions: allowBypass,
         denyInsteadOfPrompting,
+        autoBackgroundTasks,
         appControl,
         claudeAccountId,
         conversationTitle,
@@ -2278,6 +2280,7 @@ export async function ensureConversationSession(
             ultracode: atSpawn.ultracode,
             allowBypassPermissions: allowBypass,
             denyInsteadOfPrompting,
+            autoBackgroundTasks,
             appControl,
             // Same account too: a lost worktree must not silently change identity.
             claudeAccountId,

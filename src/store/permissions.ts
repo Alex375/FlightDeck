@@ -39,11 +39,23 @@ export interface PermissionPrefs {
    *
    *  OFF by default: it takes the human out of every approval. */
   denyInsteadOfPrompting: boolean;
+  /** Spawn conversations with the CLI's automatic backgrounding (`CLAUDE_AUTO_BACKGROUND_TASKS`,
+   *  in the same `--settings` token): an MCP tool call still running after 2 minutes — or one
+   *  the server runs as an MCP task — moves to the background and Claude keeps working; the
+   *  result comes back when it ends. A sub-agent still running after ~2 minutes moves too (the
+   *  CLI ties both to the one variable). A piloted session has it OFF otherwise (VERIFIED in
+   *  the 2.1.332 binary), so a long MCP call blocks the turn. Lives here beside the other
+   *  Claude Code → Behavior spawn prefs; read at spawn, so it reaches conversations started
+   *  afterwards.
+   *
+   *  OFF by default: it changes when a turn ends. */
+  autoBackgroundTasks: boolean;
 }
 
 const DEFAULTS: PermissionPrefs = {
   allowBypassPermissions: false,
   denyInsteadOfPrompting: false,
+  autoBackgroundTasks: false,
 };
 
 function load(): PermissionPrefs {
@@ -77,6 +89,7 @@ export const usePermissionPrefs = create<PermissionState>((set) => ({
       const next: PermissionPrefs = {
         allowBypassPermissions: patch.allowBypassPermissions ?? s.allowBypassPermissions,
         denyInsteadOfPrompting: patch.denyInsteadOfPrompting ?? s.denyInsteadOfPrompting,
+        autoBackgroundTasks: patch.autoBackgroundTasks ?? s.autoBackgroundTasks,
       };
       save(next);
       return next;
@@ -91,6 +104,11 @@ export function bypassPermissionsAllowed(): boolean {
 /** Read "refuse instead of asking" outside React (spawn path). */
 export function denyInsteadOfPromptingEnabled(): boolean {
   return usePermissionPrefs.getState().denyInsteadOfPrompting;
+}
+
+/** Read "move long tasks to the background" outside React (spawn path). */
+export function autoBackgroundTasksEnabled(): boolean {
+  return usePermissionPrefs.getState().autoBackgroundTasks;
 }
 
 /** Why "Bypass permissions" cannot be picked for a conversation right now — a short

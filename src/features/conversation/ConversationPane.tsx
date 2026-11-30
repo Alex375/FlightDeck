@@ -8,6 +8,7 @@ import { FileMentionProvider, type MentionOpener } from "./FileMention";
 import { useConvMachineId } from "./ConvMark";
 import { AgentBar } from "./AgentBar";
 import { BashBar } from "./BashBar";
+import { McpBar } from "./McpBar";
 import { MonitorBar } from "./MonitorBar";
 import { WatchBar } from "./WatchBar";
 import { WorkflowBar } from "./WorkflowBar";
@@ -150,6 +151,7 @@ export function ConversationPane({
       <WorkflowBar session={session} />
       <BashBar session={session} />
       <MonitorBar session={session} />
+      <McpBar session={session} />
       {/* The conversations this one is waiting for / watching (watch & wait tools). */}
       <WatchBar session={session} />
       {/* The todo bar whenever the todo list is NOT in the panel; the one-line stand-in for

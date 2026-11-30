@@ -1499,6 +1499,13 @@ button.cv-handback-row:focus-visible .cv-handback-go,
   font-size:10.5px; letter-spacing:.02em;
   color:var(--wf-accent); background:color-mix(in srgb, var(--wf-accent) 13%, transparent);
 }
+/* A background MCP call (<McpBar>): same row as a Monitor, but nothing to open — the
+   result goes to the agent — plus the server's own progress line before the tag. */
+.cv-mcprow-main { cursor:default; }
+.cv-mcprow-progress {
+  flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  font-size:11px; color:var(--wf-tx-lo); font-variant-numeric:tabular-nums;
+}
 
 /* The live foreground shell command in the working indicator (register 1): a terminal
    "$ command…" line, ellipsised to one row. */

@@ -217,6 +217,27 @@ Subtypes: `init`, `status`, `compact_boundary`, `model_refusal_fallback`, `task_
   Fixtures: `supervisor/fixtures/capture_compact_{live,disk}.jsonl`.
 - **`task_started`** (`task_type==="local_agent"`), **`task_progress`**, **`task_notification`**
   — sub-agent lifecycle (§3.9). Exact field set medium-confidence (not in capture; see §7).
+- **Background MCP calls** (`confirmed` live, 2.1.332 — fixtures
+  `supervisor/fixtures/capture_mcp_task{,_stopped}_live.jsonl`). An MCP tool call still running
+  after `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` (default 120000), or one the server runs as an MCP
+  task (extension `io.modelcontextprotocol/tasks`, protocol 2026-07-28 — not captured, assumed to
+  ride the same type), becomes a background task. ⚠️ A piloted (non-interactive) session has this
+  OFF unless `CLAUDE_AUTO_BACKGROUND_TASKS=1` (binary gate: `!isInteractive ||
+  CLAUDE_AUTO_BACKGROUND_TASKS`); the variable is honoured from the `--settings` `env` block too,
+  and it ALSO moves a sub-agent to the background after ~2 min. Without it the call blocks the turn.
+  - `background_tasks_changed{tasks:[{task_id, run_id, task_type:"mcp_task", description:"<server>/<tool>"}]}`
+    then `task_started{task_id, run_id, tool_use_id, description:"<server>/<tool>", task_type:"mcp_task"}`
+    (no `is_backgrounded`: it is background from the start). The `tool_use_id` is the MCP call's
+    own `tool_use` (`mcp__<server>__<tool>`), whose `tool_result` arrives at once: `MCP tool
+    "<server>/<tool>" is still running after Ns. It was moved to the background as task <id>…`.
+  - `task_progress{…, description:"<server>/<tool>", usage:{total_tokens:0, tool_uses:0,
+    duration_ms}, summary:"27% · step 4/15"}` — one per server `notifications/progress`; the
+    server's progress is in `summary` (`<pct>% · <message>`), `description` never changes.
+  - End: `task_updated{patch:{status:"completed"|"killed", end_time}}` then
+    `task_notification{status:"completed"|"stopped", output_file, summary:"<server>/<tool>",
+    mcp_task:{start_time, end_time}}`. The `output_file` is never written (the result goes to
+    Claude only), and Claude starts a new turn on the result. `stop_task` works: the server gets
+    `notifications/cancelled`, and no turn follows.
 - **Workflow runs** (`confirmed` live, 2.1.293 — fixtures
   `supervisor/fixtures/capture_workflow_{progress,tools}_live.jsonl`):
   - `task_started{task_type:"local_workflow", run_id, workflow_name, description, prompt}` — `prompt`
