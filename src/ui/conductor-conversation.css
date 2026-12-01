@@ -151,7 +151,7 @@
 /* Running only: the agent's activity orb, then the time since your last message. */
 .cv-sess-live { display:flex; align-items:center; gap:7px; height:16px; margin-top:1px; font-size:11.5px; line-height:16px; color:var(--wf-tx); }
 .cv-sess-time { font-variant-numeric:tabular-nums; letter-spacing:.1px; white-space:nowrap; }
-/* Stopped on a state: the orb stands still (dimmed) and the time is frozen on how long it ran
+/* Stopped on a state: the orb rests (a slow ring, dimmed) and the time is frozen on how long it ran
    — the line reads "it worked this long, then stopped here", not "it is working". */
 .cv-sess-live.paused { color:var(--wf-tx-lo); }
 .cv-sess-live.paused .wf-orb { opacity:.5; }
@@ -1498,6 +1498,19 @@ button.cv-handback-row:focus-visible .cv-handback-go,
   flex:0 0 auto; margin-left:auto; padding:1px 8px; border-radius:999px;
   font-size:10.5px; letter-spacing:.02em;
   color:var(--wf-accent); background:color-mix(in srgb, var(--wf-accent) 13%, transparent);
+}
+/* Code Mode's mark in the composer (in Remote control's slot, which Code Mode refuses):
+   a static, accent-tinted chip — informative, not a control. */
+.cv-codemode-wrap { display:inline-flex; }
+.cv-codemode-mark { cursor:default; color:var(--wf-accent); }
+.cv-codemode-mark:hover { background:transparent; }
+
+/* A background MCP call (<McpBar>): same row as a Monitor, but nothing to open — the
+   result goes to the agent — plus the server's own progress line before the tag. */
+.cv-mcprow-main { cursor:default; }
+.cv-mcprow-progress {
+  flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  font-size:11px; color:var(--wf-tx-lo); font-variant-numeric:tabular-nums;
 }
 
 /* The live foreground shell command in the working indicator (register 1): a terminal

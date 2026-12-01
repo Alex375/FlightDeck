@@ -511,6 +511,10 @@ pub struct TaskProgressMsg {
     /// The run-level roll-up so far (`duration_ms` is the CLI's own clock since the run
     /// started). Same shape as on [`TaskNotificationMsg`].
     pub usage: Option<TaskUsage>,
+    /// The tick's human progress line. Read for an MCP task, where it carries the
+    /// server's own progress (`"27% · step 4/15"`, verified live on 2.1.332) while
+    /// `description` stays `<server>/<tool>`.
+    pub summary: Option<String>,
 }
 
 /// `system/task_updated` — a state patch. We read `patch.status`; `end_time` and any

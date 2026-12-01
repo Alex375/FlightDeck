@@ -9,6 +9,12 @@ that section and uses it as the GitHub release description, which the app displa
 as-is. The install instructions block (after the `<!-- gh-only -->` marker) is added
 by `release.yml` and stays **only** on the GitHub page — it does not appear in the app.
 
+## v2.22.0
+
+- **Code Mode** (experimental, opt-in): new conversations can start in Claude Code's Code Mode, where the model chains several tool calls in one step. Turn it on in Settings → Claude Code → Behavior.
+- **Long MCP calls in the background** (opt-in): a slow MCP tool call can move to the background with its own bar above the composer — server, progress and a Stop button — instead of holding the turn. Settings → Claude Code → Behavior.
+- **Smoother activity orbs**: the orb now morphs dot by dot from one shape to the next, a stopped agent's orb breathes gently instead of freezing, and the thinking orb is lighter.
+
 ## v2.21.0
 
 - **New activity orbs**: the "agent is working" indicators (thread, Flight Deck cards, sidebar, background-task bars, workflow views) are now an animated orb whose shape shows what the agent is doing — thinking, writing, reading, editing, running a command, delegating — and morphs as it moves from one to the next.

@@ -217,6 +217,43 @@ Subtypes: `init`, `status`, `compact_boundary`, `model_refusal_fallback`, `task_
   Fixtures: `supervisor/fixtures/capture_compact_{live,disk}.jsonl`.
 - **`task_started`** (`task_type==="local_agent"`), **`task_progress`**, **`task_notification`**
   — sub-agent lifecycle (§3.9). Exact field set medium-confidence (not in capture; see §7).
+- **Code Mode** (`confirmed` live, 2.1.332 — live test `transport_runs_a_real_code_mode_turn`). The
+  model writes JavaScript run by the `REPL` tool, which calls the other tools. In a piloted session
+  the CLI turns it on ONLY with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the FLAG settings
+  (`--settings={"env":{…}}`; the process env alone → refused `not_passed`) AND an Agent SDK
+  entrypoint (`CLAUDE_CODE_ENTRYPOINT=sdk-cli|sdk-ts|sdk-py`; `tosse-code` → refused `entrypoint`).
+  Both refusals are silent. No terminal opt-in is needed in that case.
+  - Live wire: NO `REPL` in `system/init.tools` and no `REPL` tool_use on stdout — only the calls the
+    script makes, as ordinary `tool_use`/`tool_result` whose ids start `toolu_cc_`. A call that needs
+    approval streams its `tool_use` first, then `can_use_tool` with the same `tool_use_id`.
+  - Disk: the transcript's first line of each run is `{"type":"repl-mode","replMode":true}` (an
+    ordinary session has none), and the `REPL` tool_use (`input.code`) + its result precede the inner
+    calls.
+  - `control_request{remote_control}` → `error: "Remote control isn't available in Code Mode
+    (experimental) yet…"`. `--resume` of a Code Mode session WITHOUT it → stderr `Failed to resume
+    session: This session was started in Code Mode…`, `result{subtype:"error_during_execution"}`,
+    exit 1. Side effects: `sdk-cli` drops the `Artifact*` tools; Code Mode drops `SendToProject*`.
+- **Background MCP calls** (`confirmed` live, 2.1.332 — fixtures
+  `supervisor/fixtures/capture_mcp_task{,_stopped}_live.jsonl`). An MCP tool call still running
+  after `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` (default 120000), or one the server runs as an MCP
+  task (extension `io.modelcontextprotocol/tasks`, protocol 2026-07-28 — not captured, assumed to
+  ride the same type), becomes a background task. ⚠️ A piloted (non-interactive) session has this
+  OFF unless `CLAUDE_AUTO_BACKGROUND_TASKS=1` (binary gate: `!isInteractive ||
+  CLAUDE_AUTO_BACKGROUND_TASKS`); the variable is honoured from the `--settings` `env` block too,
+  and it ALSO moves a sub-agent to the background after ~2 min. Without it the call blocks the turn.
+  - `background_tasks_changed{tasks:[{task_id, run_id, task_type:"mcp_task", description:"<server>/<tool>"}]}`
+    then `task_started{task_id, run_id, tool_use_id, description:"<server>/<tool>", task_type:"mcp_task"}`
+    (no `is_backgrounded`: it is background from the start). The `tool_use_id` is the MCP call's
+    own `tool_use` (`mcp__<server>__<tool>`), whose `tool_result` arrives at once: `MCP tool
+    "<server>/<tool>" is still running after Ns. It was moved to the background as task <id>…`.
+  - `task_progress{…, description:"<server>/<tool>", usage:{total_tokens:0, tool_uses:0,
+    duration_ms}, summary:"27% · step 4/15"}` — one per server `notifications/progress`; the
+    server's progress is in `summary` (`<pct>% · <message>`), `description` never changes.
+  - End: `task_updated{patch:{status:"completed"|"killed", end_time}}` then
+    `task_notification{status:"completed"|"stopped", output_file, summary:"<server>/<tool>",
+    mcp_task:{start_time, end_time}}`. The `output_file` is never written (the result goes to
+    Claude only), and Claude starts a new turn on the result. `stop_task` works: the server gets
+    `notifications/cancelled`, and no turn follows.
 - **Workflow runs** (`confirmed` live, 2.1.293 — fixtures
   `supervisor/fixtures/capture_workflow_{progress,tools}_live.jsonl`):
   - `task_started{task_type:"local_workflow", run_id, workflow_name, description, prompt}` — `prompt`

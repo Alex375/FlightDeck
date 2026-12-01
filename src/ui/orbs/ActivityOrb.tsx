@@ -35,6 +35,7 @@ export function ActivityOrb({
   display = 20,
   size = 20,
   frozen = false,
+  idle = false,
   follow = true,
   className,
 }: {
@@ -51,6 +52,8 @@ export function ActivityOrb({
   /** A still image (nothing in flight). It still swaps to the shape asked for — unless
    *  `follow` is false. */
   frozen?: boolean;
+  /** A resting orb (its agent stopped on a state): animated at the engine's slow idle pace. */
+  idle?: boolean;
   /** Ask the channel for `state` (default). False: just show the channel's shape as it is —
    *  a row whose agent stopped keeps the shape it last had. */
   follow?: boolean;
@@ -68,7 +71,7 @@ export function ActivityOrb({
     if (follow) requestOrbState(channel, state);
   }, [channel, state, follow]);
 
-  const cfg = { channel, size, display, tone, frozen };
+  const cfg = { channel, size, display, tone, frozen, idle };
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
   useLayoutEffect(() => {
@@ -79,7 +82,7 @@ export function ActivityOrb({
   useLayoutEffect(() => {
     const c = ref.current;
     if (c) updateOrbView(c, cfgRef.current);
-  }, [size, display, tone, frozen]);
+  }, [size, display, tone, frozen, idle]);
 
   return (
     // No width/height props: the engine sizes the bitmap (display × device pixel ratio).

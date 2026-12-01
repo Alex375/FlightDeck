@@ -68,7 +68,7 @@ export function BashBar({ session }: { session: string }) {
             onClick={() => setOpenedId(t.task_id)}
             title="View command output"
           >
-            <StaticOrb state="listening" />
+            <StaticOrb state="connecting" />
             {t.label ? (
               // The NAME the agent gave the command ("build the app") — prose, the
               // meaningful line. The raw command is in the popover.

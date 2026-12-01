@@ -4176,6 +4176,14 @@ export type BackgroundTaskKind =
  */
 "monitor" | 
 /**
+ * An MCP tool call running in the background (`task_type:"mcp_task"`): a call still
+ * running after the CLI's threshold (2 min by default), or one the server runs as an
+ * MCP task. Labelled `<server>/<tool>`; its result goes to Claude, never to a file we
+ * can read. Only produced when the session was spawned with automatic backgrounding
+ * on (`CLAUDE_AUTO_BACKGROUND_TASKS`, see [`super::transport::SpawnConfig`]).
+ */
+"mcp" | 
+/**
  * A background task whose producer could not be classified yet.
  */
 "other"
@@ -7467,6 +7475,14 @@ permission_mode: string | null;
  */
 bypass_available?: boolean | null; 
 /**
+ * Whether this process runs in Code Mode (the CLI's experimental mode where the model
+ * writes JavaScript that calls its tools; see `transport::SpawnConfig::code_mode`). Set
+ * at spawn, never changed by the wire: the CLI says nothing about it on stdout (no
+ * `REPL` in `system/init.tools`, the script's inner calls stream as plain tool calls
+ * with `toolu_cc_` ids). Lets the UI say so, and refuse Remote Control (the CLI does).
+ */
+code_mode?: boolean; 
+/**
  * The output style the RUNNING binary is using right now (from `system/init`,
  * re-emitted each turn). Output style is USER-GLOBAL — the CLI has no per-session
  * style — so this is the live reflection of the `outputStyle` we persist in
@@ -7858,6 +7874,20 @@ allowBypassPermissions: boolean;
  * Code → Behavior).
  */
 denyInsteadOfPrompting: boolean; 
+/**
+ * Let a long MCP tool call (or an MCP task) and a long sub-agent move to the background
+ * instead of blocking the turn (Settings → Claude Code → Behavior). `#[serde(default)]` so
+ * an older front that does not send it spawns exactly as before.
+ */
+autoBackgroundTasks?: boolean; 
+/**
+ * Start a NEW conversation in Code Mode (Settings → Claude Code → Behavior, experimental).
+ * Only a local Claude spawn without `resume` reads it: a resumed session keeps whatever
+ * mode it was started in (its transcript says — see `history::transcript_started_in_code_mode`),
+ * since the CLI resumes a Code Mode session only in Code Mode, and ignores the switch for
+ * one that was not.
+ */
+codeMode?: boolean; 
 /**
  * Advertise the in-process "flightdeck" MCP server to this session (Settings →
  * Control), giving its agent the app-piloting tools.

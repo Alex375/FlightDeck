@@ -99,6 +99,13 @@ export function toolMeta(name: string, input: JsonValue): ToolMeta {
       // Entering plan mode carries no useful inline content — suppress the bare tool card so it
       // doesn't clutter the thread (the mode chip already conveys the state).
       return { icon: ClipboardList, primaryArg: null, suppressed: true, kind: "plain" };
+    case "REPL":
+      // Code Mode's script runner. The live stream never carries it — only the calls the
+      // script makes, as ordinary tool calls with `toolu_cc_` ids (verified on 2.1.332) — but
+      // the transcript on disk does, right before those calls. Hidden so a reloaded Code Mode
+      // conversation reads like it did live (and like the CLI's own view: the calls, not the
+      // code).
+      return { icon: TerminalSquare, primaryArg: null, suppressed: true, kind: "plain" };
     default:
       return {
         // MCP tools (`mcp__server__tool`) get a plug; everything else a generic wrench.

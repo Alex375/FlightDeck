@@ -41,6 +41,13 @@ pub struct SessionStatePayload {
     /// `serde(default)` keeps it optional on the TypeScript side.
     #[serde(default)]
     pub bypass_available: Option<bool>,
+    /// Whether this process runs in Code Mode (the CLI's experimental mode where the model
+    /// writes JavaScript that calls its tools; see `transport::SpawnConfig::code_mode`). Set
+    /// at spawn, never changed by the wire: the CLI says nothing about it on stdout (no
+    /// `REPL` in `system/init.tools`, the script's inner calls stream as plain tool calls
+    /// with `toolu_cc_` ids). Lets the UI say so, and refuse Remote Control (the CLI does).
+    #[serde(default)]
+    pub code_mode: bool,
     /// The output style the RUNNING binary is using right now (from `system/init`,
     /// re-emitted each turn). Output style is USER-GLOBAL — the CLI has no per-session
     /// style — so this is the live reflection of the `outputStyle` we persist in
@@ -929,6 +936,12 @@ pub enum BackgroundTaskKind {
     Bash,
     /// A live watch launched by the `Monitor` tool.
     Monitor,
+    /// An MCP tool call running in the background (`task_type:"mcp_task"`): a call still
+    /// running after the CLI's threshold (2 min by default), or one the server runs as an
+    /// MCP task. Labelled `<server>/<tool>`; its result goes to Claude, never to a file we
+    /// can read. Only produced when the session was spawned with automatic backgrounding
+    /// on (`CLAUDE_AUTO_BACKGROUND_TASKS`, see [`super::transport::SpawnConfig`]).
+    Mcp,
     /// A background task whose producer could not be classified yet.
     Other,
 }

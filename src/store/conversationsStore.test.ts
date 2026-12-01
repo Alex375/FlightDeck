@@ -1360,6 +1360,10 @@ describe("conversationsStore — controls applied at spawn", () => {
         ultracode: false,
         allowBypassPermissions: false,
         denyInsteadOfPrompting: false,
+        // Long MCP calls / sub-agents moving to the background: off by default.
+        autoBackgroundTasks: false,
+        // Code Mode for a new session: off by default.
+        codeMode: false,
         appControl: true,
         claudeAccountId: null,
         // C9: the conversation's current title ("x", `baseConv`'s default name —

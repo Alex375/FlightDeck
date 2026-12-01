@@ -29,6 +29,7 @@ const KIND_ICON: Record<BackgroundTaskKind, string> = {
   workflow: "layers",
   bash: "term",
   monitor: "gauge",
+  mcp: "plug",
   other: "cog",
 };
 
@@ -37,10 +38,11 @@ const KIND_LABEL: Record<BackgroundTaskKind, string> = {
   workflow: "Workflows",
   bash: "Bash (background)",
   monitor: "Monitors",
+  mcp: "MCP calls",
   other: "Tasks",
 };
 
-const ORDER: BackgroundTaskKind[] = ["agent", "workflow", "monitor", "bash", "other"];
+const ORDER: BackgroundTaskKind[] = ["agent", "workflow", "monitor", "bash", "mcp", "other"];
 
 export function BackgroundTaskBadge({ convId }: { convId: string }) {
   const tasks = useSessionTasks(convId);

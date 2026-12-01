@@ -54,7 +54,7 @@ function WaitRow({ targetId, startedAt }: { targetId: string; startedAt: number 
         onClick={() => openConversationAt(targetId, null)}
         title="Open the conversation this agent is waiting for"
       >
-        <StaticOrb state="connecting" />
+        <StaticOrb state="listening" />
         <Ico name="clock" className="sm cv-watchrow-ico" />
         <span className="cv-watchrow-verb">Waiting for</span>
         <TargetName targetId={targetId} />

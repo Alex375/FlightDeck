@@ -63,9 +63,9 @@ describe("orbStateForTool", () => {
       expect(orbStateForTool(n), n).toBe("shaping");
   });
 
-  it("maps a foreground shell command to `listening`", () => {
-    expect(orbStateForTool("Bash")).toBe("listening");
-    expect(orbStateForTool("BashOutput")).toBe("listening");
+  it("maps a foreground shell command to `connecting`", () => {
+    expect(orbStateForTool("Bash")).toBe("connecting");
+    expect(orbStateForTool("BashOutput")).toBe("connecting");
   });
 
   it("maps sub-agents and workflows (Claude names and Codex collab phrases) to `weaving`", () => {
@@ -73,9 +73,9 @@ describe("orbStateForTool", () => {
       expect(orbStateForTool(n), n).toBe("weaving");
   });
 
-  it("maps any MCP tool — the app's own included — to `connecting`", () => {
-    expect(orbStateForTool("mcp__tosse__update_task")).toBe("connecting");
-    expect(orbStateForTool("mcp__flightdeck__list_conversations")).toBe("connecting");
+  it("maps any MCP tool — the app's own included — to `listening`", () => {
+    expect(orbStateForTool("mcp__tosse__update_task")).toBe("listening");
+    expect(orbStateForTool("mcp__flightdeck__list_conversations")).toBe("listening");
   });
 
   it("maps the plan to `solving`", () => {
@@ -89,12 +89,17 @@ describe("orbStateForTool", () => {
 });
 
 describe("orbStateForTaskKind", () => {
-  it("gives shells and monitors `listening`, sub-agents and workflows `weaving`", () => {
-    expect(orbStateForTaskKind("bash")).toBe("listening");
-    expect(orbStateForTaskKind("monitor")).toBe("listening");
+  it("gives shells and monitors `connecting`, sub-agents and workflows `weaving`", () => {
+    expect(orbStateForTaskKind("bash")).toBe("connecting");
+    expect(orbStateForTaskKind("monitor")).toBe("connecting");
     expect(orbStateForTaskKind("agent")).toBe("weaving");
     expect(orbStateForTaskKind("workflow")).toBe("weaving");
     expect(orbStateForTaskKind("other")).toBe("working");
+  });
+
+  it("gives a background MCP call `listening`, like the same call in the foreground", () => {
+    expect(orbStateForTaskKind("mcp")).toBe("listening");
+    expect(orbStateForTaskKind("mcp")).toBe(orbStateForTool("mcp__docs__export"));
   });
 });
 
@@ -103,11 +108,18 @@ describe("orbStateForTaskKinds (a backgrounding conversation's one shape)", () =
     expect(orbStateForTaskKinds([])).toBeNull();
   });
 
-  it("weaves as soon as a sub-agent or a workflow runs, else listens to shells", () => {
+  it("weaves as soon as a sub-agent or a workflow runs, else shows the shells' constellation", () => {
     expect(orbStateForTaskKinds(["bash", "agent"])).toBe("weaving");
     expect(orbStateForTaskKinds(["workflow"])).toBe("weaving");
-    expect(orbStateForTaskKinds(["bash", "monitor"])).toBe("listening");
+    expect(orbStateForTaskKinds(["bash", "monitor"])).toBe("connecting");
     expect(orbStateForTaskKinds(["other"])).toBe("working");
+  });
+
+  it("listens when only MCP calls run, but shells and sub-agents outrank them", () => {
+    expect(orbStateForTaskKinds(["mcp"])).toBe("listening");
+    expect(orbStateForTaskKinds(["mcp", "other"])).toBe("listening");
+    expect(orbStateForTaskKinds(["mcp", "bash"])).toBe("connecting");
+    expect(orbStateForTaskKinds(["mcp", "agent"])).toBe("weaving");
   });
 });
 
@@ -129,7 +141,7 @@ describe("activityKind (the classification the orb reads)", () => {
 
   it("names the in-flight tool", () => {
     expect(activityKind(withTool("Edit"))).toEqual({ kind: "tool", name: "Edit" });
-    expect(orbStateForActivity(activityKind(withTool("Bash")))).toBe("listening");
+    expect(orbStateForActivity(activityKind(withTool("Bash")))).toBe("connecting");
   });
 
   it("puts a compaction above everything else", () => {

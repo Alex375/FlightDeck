@@ -503,6 +503,8 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                   <>
                     <OutputStylePrefs />
                     <PermissionPrefs />
+                    <LongRunningWorkPrefs />
+                    <CodeModePrefs />
                   </>
                 )}
                 {claudeCodeSub === "helpers" && <ClaudeCodeHelpers />}
@@ -1589,6 +1591,75 @@ function PermissionPrefs() {
         onChange={(v) => set({ denyInsteadOfPrompting: v })}
         disabled={denyUnsupported && !denyInstead}
         label="Refuse tools instead of asking"
+      />
+    </SettingsGroup>
+  );
+}
+
+/** Long-running work (Claude Code → Behavior): let a long MCP tool call — or a job the MCP
+ *  server runs as a task — and a long sub-agent move to the background instead of holding the
+ *  turn. A SPAWN setting (`CLAUDE_AUTO_BACKGROUND_TASKS` in the `--settings` token), so it
+ *  reaches conversations started afterwards. The CLI ties sub-agents and MCP calls to the one
+ *  variable: the hint says both, so turning it on never surprises. */
+function LongRunningWorkPrefs() {
+  const autoBackground = usePermissionPrefs((s) => s.autoBackgroundTasks);
+  const set = usePermissionPrefs((s) => s.set);
+  return (
+    <SettingsGroup title="Long-running work" icon="clock">
+      <ToggleRow
+        title="Move long tasks to the background"
+        hint={
+          <>
+            An <strong>MCP tool call</strong> still running after 2 minutes — or a job the MCP
+            server runs as a task — moves to the background, so the agent keeps working instead of
+            waiting. It shows above the composer with the server's progress and a Stop button, and
+            the agent picks up its result when it ends. A <strong>sub-agent</strong> still running
+            after about 2 minutes moves to the background the same way (Claude Code ties the two
+            together). Only conversations started afterwards are affected (restart a running
+            one). <strong>Off by default.</strong>
+          </>
+        }
+        checked={autoBackground}
+        onChange={(v) => set({ autoBackgroundTasks: v })}
+        label="Move long tasks to the background"
+      />
+    </SettingsGroup>
+  );
+}
+
+/** The first `claude` with Code Mode. */
+const CODE_MODE_MIN_CLI = "2.1.323";
+
+/** Code Mode (Claude Code → Behavior, experimental): start NEW conversations in the CLI's mode
+ *  where Claude writes JavaScript that makes several tool calls in one step. Read at a fresh
+ *  spawn only — the mode is fixed by a session's first run (the core follows the transcript on
+ *  a resume), so turning it on or off never touches a conversation that already ran. */
+function CodeModePrefs() {
+  const codeMode = usePermissionPrefs((s) => s.codeMode);
+  const set = usePermissionPrefs((s) => s.set);
+  const installedCli = useClaudeCliUpdate((s) => s.status?.installed_version ?? null);
+  // An older `claude` has no Code Mode: the switch would promise something it can't do.
+  const unsupported = !!installedCli && cliAtLeast(installedCli, CODE_MODE_MIN_CLI) === false;
+  return (
+    <SettingsGroup title="Code Mode (experimental)" icon="code">
+      <ToggleRow
+        title="Start new conversations in Code Mode"
+        hint={
+          <>
+            Claude writes <strong>JavaScript that makes several tool calls in one step</strong>{" "}
+            (search, filter, edit, run the tests) instead of one call at a time. You still see each
+            call and approve it as usual. A conversation keeps the mode it started in for its whole
+            life, so this only affects conversations started afterwards, on this Mac. Needs Opus,
+            Sonnet or Haiku 5.5, or Fable 5.2. In Code Mode there is{" "}
+            <strong>no remote control and no Artifact tool</strong>, and Claude Code may change or
+            remove the mode in any release. <strong>Off by default.</strong>
+            {unsupported ? ` Needs Claude Code ${CODE_MODE_MIN_CLI} or later; this Mac runs ${installedCli}.` : null}
+          </>
+        }
+        checked={codeMode}
+        onChange={(v) => set({ codeMode: v })}
+        disabled={unsupported && !codeMode}
+        label="Start new conversations in Code Mode"
       />
     </SettingsGroup>
   );

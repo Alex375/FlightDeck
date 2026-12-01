@@ -154,6 +154,10 @@ describe("isHiddenInline", () => {
     // Workflow is NOT hidden — it renders as a persistent inline card.
     expect(isHiddenInline("Workflow", { script: "export const meta = {}" })).toBe(false);
   });
+
+  it("hides Code Mode's script runner (only on disk; live shows just the calls it makes)", () => {
+    expect(isHiddenInline("REPL", { code: "await $`wc -w a.txt`" })).toBe(true);
+  });
 });
 
 describe("groupBlocks — Workflow", () => {
