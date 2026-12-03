@@ -72,6 +72,28 @@ describe("contextFill", () => {
     });
   });
 
+  it("marks where Claude Code auto-compacts, on the window it compacts against", () => {
+    // Fable 5.2 as captured live: 365k in a 400k compaction window, compacted at 367k —
+    // the fill the old 1M denominator showed as 37 %.
+    expect(contextFill(365_000, 400_000, 367_000)).toEqual({
+      pct: 91,
+      used: "365k",
+      max: "400k",
+      usedKnown: true,
+      windowKnown: true,
+      autoCompact: { at: "367k", pct: 92 },
+    });
+  });
+
+  it("marks no threshold it cannot place", () => {
+    // Auto-compact off / a CLI that did not say / Codex.
+    expect(contextFill(29_756, 200_000, null).autoCompact).toBeUndefined();
+    // No window: nowhere to put it.
+    expect(contextFill(29_756, null, 167_000).autoCompact).toBeUndefined();
+    // At or past the window it marks nothing.
+    expect(contextFill(29_756, 200_000, 200_000).autoCompact).toBeUndefined();
+  });
+
   it("never claims a window without a token count", () => {
     // A window with no usage is not a measurable fill — both flags stay false.
     expect(contextFill(null, 200_000)).toMatchObject({ usedKnown: false, windowKnown: false });

@@ -34,6 +34,9 @@ use crate::{ssh_link, tailscale};
 /// The [`SessionCommand::ControlQuery`] tag of a "Send now" (`interrupt{send_now}`): the actor
 /// keys its capability guard on it.
 const SEND_NOW_QUERY: &str = "send_now";
+/// `get_context_usage` rejections in a row after which a process is not asked again (see
+/// `SessionCore::context_query_failures`).
+const MAX_CONTEXT_QUERY_FAILURES: u8 = 3;
 
 /// Why a "Send now" was refused without being sent: the running binary does not advertise it.
 const SEND_NOW_UNSUPPORTED: &str =
@@ -3011,6 +3014,13 @@ struct SessionCore {
     /// In-flight [`SessionCommand::ControlQuery`] requests, keyed by `request_id`. The
     /// matching `control_response` is handed back whole, for the caller to parse.
     pending_query: HashMap<String, oneshot::Sender<Result<Value, String>>>,
+    /// The `get_context_usage` query in flight (see [`Self::refresh_context_usage`]): its
+    /// `request_id`, and how many main-thread calls had measured the context when it went out.
+    context_query: Option<(String, u64)>,
+    /// `get_context_usage` rejections in a row. Past [`MAX_CONTEXT_QUERY_FAILURES`] this process
+    /// is not asked again (a CLI without it answers every time the same) and the ring keeps the
+    /// model's window from `result.modelUsage`.
+    context_query_failures: u8,
     /// The message each in-flight `cancel_async_message` query targets, by `request_id`. A
     /// confirmed cancel takes that message's uuid out of the sends awaiting their echo: the
     /// CLI echoes a queued message only when it takes it in, so a cancelled one would
@@ -3142,6 +3152,8 @@ impl SessionCore {
             pending_mcp: HashMap::new(),
             pending_mcp_auth: HashMap::new(),
             pending_query: HashMap::new(),
+            context_query: None,
+            context_query_failures: 0,
             pending_cancels: HashMap::new(),
             pending_remote_control: HashMap::new(),
             next_req: 0,
@@ -3188,6 +3200,10 @@ impl SessionCore {
         // An answer flushed on the dead link may not have arrived: a prompt the daemon
         // re-sends on the next one is a real prompt again.
         self.answered_at_attach.clear();
+        // A context query written on the dead link is answered nowhere: ask again on this one.
+        if self.context_query.take().is_some() {
+            self.assembler.request_context_refresh();
+        }
     }
 
     /// The spawn flags a reconnect passes to the daemon, brought up to the controls the user
@@ -4973,6 +4989,26 @@ impl SessionCore {
         if let Some(notice) = self.assembler.take_oversized_notice() {
             self.emit(notice);
         }
+        self.refresh_context_usage();
+    }
+
+    /// Ask Claude Code for its own reading of the context (`get_context_usage`) once a turn
+    /// has ended or the conversation was compacted — the ring then divides by the window the
+    /// CLI compacts against, not the model's (see `Assembler::apply_cli_context_usage`). One
+    /// query at a time: what comes due while one is out is asked on its answer (this runs
+    /// after every line, that answer included).
+    fn refresh_context_usage(&mut self) {
+        if self.context_query.is_some() {
+            return;
+        }
+        let Some(asked_at) = self.assembler.take_context_refresh() else { return };
+        if self.context_query_failures >= MAX_CONTEXT_QUERY_FAILURES {
+            return;
+        }
+        let rid = self.next_request_id();
+        if self.send(control::get_context_usage_request(&rid)) {
+            self.context_query = Some((rid, asked_at));
+        }
     }
 
     /// Handle an outbound-request acknowledgement (spec §4.1, keyed on the nested
@@ -4988,6 +5024,29 @@ impl SessionCore {
             eprintln!("[session {}] unparseable control_response (no request_id)", self.id);
             return;
         };
+        // Claude Code's reading of the context, asked by `refresh_context_usage`. Not a
+        // thread notice when refused: the ring keeps the model's window (the reading it had
+        // before this query existed) — logged so a drifting CLI is diagnosable.
+        if self.context_query.as_ref().is_some_and(|(rid, _)| *rid == resp.request_id) {
+            let asked_at = self.context_query.take().map_or(0, |(_, at)| at);
+            if !resp.ok {
+                self.context_query_failures = self.context_query_failures.saturating_add(1);
+                eprintln!(
+                    "[session {}] get_context_usage refused ({}/{MAX_CONTEXT_QUERY_FAILURES}): {}",
+                    self.id,
+                    self.context_query_failures,
+                    resp.error.as_deref().unwrap_or("no reason given")
+                );
+            } else if let Some(usage) = control::parse_context_usage(&v) {
+                self.context_query_failures = 0;
+                if let Some(ev) = self.assembler.apply_cli_context_usage(&usage, asked_at) {
+                    self.emit(ev);
+                }
+            } else {
+                eprintln!("[session {}] get_context_usage answered without a usable window", self.id);
+            }
+            return;
+        }
         // An `mcp_status` reply we are awaiting: fulfill its channel and stop. A
         // rejection (resp.ok == false) is surfaced as Err — NOT swallowed into an
         // empty "success" list (which would be indiscernible from a real no-MCP
@@ -6354,6 +6413,101 @@ mod tests {
         assert!(drain(&mut out).is_empty(), "nothing is re-sent");
     }
 
+    /// The `get_context_usage` requests among the lines the core wrote.
+    fn context_queries(out: &mut mpsc::UnboundedReceiver<Value>) -> Vec<String> {
+        drain(out)
+            .into_iter()
+            .filter(|l| l["request"]["subtype"] == json!("get_context_usage"))
+            .map(|l| {
+                assert_eq!(l["request"]["detail"], json!("summary"), "the cheap reading, never the token-counting one");
+                l["request_id"].as_str().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    fn context_answer(rid: &str, total: u64, max: u64, threshold: u64) -> CliMessage {
+        serde_json::from_value(json!({"type":"control_response","response":{"subtype":"success","request_id":rid,"response":{
+            "totalTokens":total,"maxTokens":max,"rawMaxTokens":max,"autocompactSource":"experiment",
+            "autoCompactThreshold":threshold,"isAutoCompactEnabled":true,"percentage":7,"categories":[]}}}))
+        .unwrap()
+    }
+
+    /// A turn end asks Claude Code for its own reading of the context — one query, the cheap
+    /// one — and the window it compacts against reaches the front as the ring's denominator.
+    #[test]
+    fn a_turn_end_asks_claude_code_which_window_it_compacts_against() {
+        let (mut core, mut events, mut out) = test_core();
+        core.on_message(serde_json::from_value(json!({"type":"stream_event","session_id":"s","parent_tool_use_id":null,
+            "event":{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":2,"cache_creation_input_tokens":15976,"cache_read_input_tokens":13483,"output_tokens":1}}}})).unwrap());
+        assert!(context_queries(&mut out).is_empty(), "nothing to ask mid-turn");
+        core.on_message(serde_json::from_value(json!({"type":"result","subtype":"success","uuid":"r1"})).unwrap());
+        let asked = context_queries(&mut out);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        drain(&mut events);
+
+        core.on_message(context_answer(&asked[0], 29461, 400_000, 367_000));
+        let states: Vec<SessionStatePayload> = drain(&mut events)
+            .into_iter()
+            .filter_map(|e| match e {
+                SessionEvent::State(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        let last = states.last().expect("the answer moves the ring");
+        assert_eq!((last.context_window, last.auto_compact_threshold), (Some(400_000), Some(367_000)));
+        assert_eq!(last.context_tokens, Some(29461));
+        // Answered and nothing new: no further query.
+        assert!(context_queries(&mut out).is_empty());
+    }
+
+    /// One query at a time: a turn that ends while one is out is asked on its answer. A
+    /// refusal is no thread notice (the model's window stays the reading), and a CLI that
+    /// keeps refusing is not asked again.
+    #[test]
+    fn context_queries_never_pile_up_and_stop_after_repeated_refusals() {
+        let (mut core, mut events, mut out) = test_core();
+        let result = || serde_json::from_value::<CliMessage>(json!({"type":"result","subtype":"success","uuid":"r"})).unwrap();
+        core.on_message(result());
+        let first = context_queries(&mut out);
+        core.on_message(result());
+        assert!(context_queries(&mut out).is_empty(), "one in flight: the next waits for its answer");
+        core.on_message(context_answer(&first[0], 10, 200_000, 167_000));
+        let mut rid = context_queries(&mut out).pop().expect("the turn that ended meanwhile is asked now");
+        drain(&mut events);
+
+        let refuse = |rid: &str| -> CliMessage {
+            serde_json::from_value(json!({"type":"control_response","response":{"subtype":"error","request_id":rid,
+                "error":"get_context_usage is not supported in this context"}})).unwrap()
+        };
+        for _ in 0..MAX_CONTEXT_QUERY_FAILURES {
+            core.on_message(refuse(&rid));
+            core.on_message(result());
+            match context_queries(&mut out).pop() {
+                Some(next) => rid = next,
+                None => break,
+            }
+        }
+        assert!(context_queries(&mut out).is_empty());
+        core.on_message(result());
+        assert!(context_queries(&mut out).is_empty(), "given up after {MAX_CONTEXT_QUERY_FAILURES} refusals");
+        assert!(
+            !drain(&mut events).iter().any(|e| matches!(e, SessionEvent::Item(ConversationItem::Notice { .. }))),
+            "a refused reading is no thread notice"
+        );
+    }
+
+    /// A query written on a link that died is answered nowhere: the new link asks again.
+    #[test]
+    fn a_context_query_lost_with_the_link_is_asked_again_on_the_next_one() {
+        let (mut core, _events, mut out) = test_core();
+        core.on_message(serde_json::from_value(json!({"type":"result","subtype":"success","uuid":"r1"})).unwrap());
+        assert_eq!(context_queries(&mut out).len(), 1);
+        let (tx, mut out2) = mpsc::unbounded_channel();
+        core.set_outbound(tx);
+        core.on_message(serde_json::from_value(json!({"type":"system","subtype":"status","status":"requesting","session_id":"s"})).unwrap());
+        assert_eq!(context_queries(&mut out2).len(), 1, "re-asked on the new link");
+    }
+
     /// After a compacted replay, the context meter reads the assembled line's own usage
     /// (its `message_start` was dropped by the compaction).
     #[test]
@@ -6683,9 +6837,12 @@ mod tests {
         .unwrap()
     }
 
+    /// The user's sends and controls among `lines`, in order — Claude Code's context reading
+    /// (`get_context_usage`, asked on its own at a turn end) left out: it orders nothing.
     fn requests_in_order<'a>(lines: &'a [Value]) -> Vec<&'a str> {
         lines
             .iter()
+            .filter(|l| l["request"]["subtype"] != json!("get_context_usage"))
             .map(|l| match l["type"].as_str() {
                 Some("user") => "user",
                 _ => l["request"]["subtype"].as_str().unwrap_or("?"),
@@ -9790,6 +9947,76 @@ mod tests {
 
         assert!(saw_tool_result, "expected a tool_result from the Bash call");
         assert_eq!(turn_ok, Some(true), "expected a successful turn");
+    }
+
+    /// LIVE end-to-end for the context ring: a real `claude` compacting against a window
+    /// smaller than its model's (forced to 200k by `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, where
+    /// `result.modelUsage` names Haiku's 1M — the shape of the Fable 5.2 bug, where an
+    /// experiment did it). After a turn the state must carry Claude Code's window and
+    /// threshold, not the model's; after a `/compact`, a count above the boundary's
+    /// `post_tokens` (Claude Code's, which counts the system prompt and tools too).
+    ///
+    /// Ignored by default (needs the binary, network, auth, quota). Run with:
+    ///   cargo test --lib -- --ignored live_the_ring_divides_by --nocapture
+    #[tokio::test]
+    #[ignore = "spawns the real claude binary (network + auth + quota)"]
+    async fn live_the_ring_divides_by_the_window_claude_code_compacts_against() {
+        // Inherited by the spawned `claude` (edition 2021: a safe call). Only this test reads it.
+        std::env::set_var("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "200000");
+        let (tx, mut rx) = mpsc::unbounded_channel::<SessionEvent>();
+        let emitter = Arc::new(ChannelEmitter { tx });
+        let dir = std::env::temp_dir().join(format!("tosse-live-ring-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = SpawnConfig::new(dir);
+        cfg.model = Some("claude-haiku-5-5".to_string());
+        let handle = spawn_session("test".to_string(), cfg, InitialControls::default(), emitter, Box::new(|| {}), None)
+            .expect("session should spawn");
+
+        /// Wait for the turn's result, then for a state carrying `want` (Claude Code's answer
+        /// follows the result by a few ms). The last state seen, and the compaction's
+        /// `post_tokens` when one went by.
+        async fn turn_then_state(
+            rx: &mut mpsc::UnboundedReceiver<SessionEvent>,
+            want: impl Fn(&SessionStatePayload, Option<u64>) -> bool,
+        ) -> (SessionStatePayload, Option<u64>) {
+            let mut ended = false;
+            let mut post = None;
+            let mut last = SessionStatePayload::default();
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(180);
+            while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+                match ev {
+                    SessionEvent::Item(ConversationItem::TurnResult { .. }) => ended = true,
+                    SessionEvent::Item(ConversationItem::Notice { subtype, detail }) if subtype == "compact_boundary" => {
+                        post = detail["post_tokens"].as_u64();
+                    }
+                    SessionEvent::State(s) => {
+                        last = s;
+                        if ended && want(&last, post) {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (last, post)
+        }
+
+        handle.send_user_text("Reply with just OK.").await.expect("send should queue");
+        let (state, _) = turn_then_state(&mut rx, |s, _| s.context_window == Some(200_000)).await;
+        eprintln!("after a turn: tokens {:?} window {:?} threshold {:?}", state.context_tokens, state.context_window, state.auto_compact_threshold);
+        assert_eq!(state.context_window, Some(200_000), "Claude Code's window, not the model's 1M");
+        assert_eq!(state.auto_compact_threshold, Some(167_000));
+
+        handle.send_user_text("/compact").await.expect("send should queue");
+        // The boundary's own figure first, then Claude Code's — wait for the latter.
+        let (state, post) =
+            turn_then_state(&mut rx, |s, post| post.is_some_and(|p| s.context_tokens.is_some_and(|t| t > p))).await;
+        let post = post.expect("a /compact reports its post_tokens");
+        eprintln!("after /compact: post_tokens {post}, tokens {:?}", state.context_tokens);
+        handle.shutdown().await.ok();
+        std::env::remove_var("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+        assert!(state.context_tokens.unwrap() > post, "Claude Code's count includes the system prompt and tools");
+        assert_eq!(state.context_window, Some(200_000), "a model-call-free result keeps the window");
     }
 
     /// LIVE end-to-end for the app-hosted MCP server: spawn a real `claude` that

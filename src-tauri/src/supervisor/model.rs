@@ -137,10 +137,21 @@ pub struct SessionStatePayload {
     /// disagree — and its `output` completed by the call's `message_delta`. Drives the
     /// telemetry deck's token breakdown.
     pub context_usage: Option<TokenUsage>,
-    /// Size of the active model's context window (from `result.modelUsage[…].contextWindow`,
-    /// e.g. 200k or 1M for Opus in 1M mode). `None` until a `result` reports it; once
-    /// known it is kept across turns that omit it. The ring's denominator.
+    /// The context window the ring divides by: the one Claude Code COMPACTS against, as its
+    /// `get_context_usage` reports it (`maxTokens`) after each turn and each compaction —
+    /// smaller than the model's own window when an experiment, `/autocompact` or
+    /// `CLAUDE_CODE_AUTO_COMPACT_WINDOW` says so (Fable 5.2: 400k of 1M, verified live). Until
+    /// the CLI has answered, and for a CLI that cannot, the model's window from
+    /// `result.modelUsage[…].contextWindow` (e.g. 200k or 1M for Opus in 1M mode). Codex: its
+    /// `modelContextWindow`. `None` until one of those reports it; once known it is kept
+    /// across turns that omit it.
     pub context_window: Option<u64>,
+    /// Where Claude Code compacts the conversation on its own (`get_context_usage`'s
+    /// `autoCompactThreshold`) — a little under `context_window`, which leaves room for the
+    /// summary. `None` when auto-compact is off, before the CLI has answered, and from Codex.
+    /// `serde(default)`: optional on the TypeScript side, like `session_usage`.
+    #[serde(default)]
+    pub auto_compact_threshold: Option<u64>,
     /// Latest subscription rate-limit snapshot (from `rate_limit_event`). `None` until
     /// the CLI emits one. NOTE: the stream only carries status + reset, NOT a usage
     /// percentage — that lives behind the `/api/oauth/usage` endpoint (separate task).

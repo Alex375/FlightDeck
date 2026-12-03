@@ -1219,6 +1219,183 @@ fn apply_output_style(text: &str, style: &str) -> Result<String, String> {
     serde_json::to_string_pretty(&root).map_err(|e| format!("JSON serialization: {e}"))
 }
 
+/// The smallest `autoCompactWindow` Claude Code accepts. Below it the CLI ignores the key
+/// outright (verified on claude 2.1.335: `50000` fell back to the model's default window).
+pub const AUTO_COMPACT_WINDOW_MIN: u32 = 100_000;
+
+/// The environment variable that outranks every settings file for the auto-compact window.
+pub const AUTO_COMPACT_WINDOW_ENV: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+/// One per-model auto-compact size, as `/autocompact` saves it:
+/// `modelSettings.<model>.autoCompactWindow` in `~/.claude/settings.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct ModelAutoCompactWindow {
+    /// The settings key: a canonical model name such as `claude-opus-5-5`.
+    pub model: String,
+    /// The size in tokens, or `None` for `"auto"` (Claude Code's own choice for that model).
+    pub window: Option<u32>,
+}
+
+/// `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, found where a session Flight Deck starts would see it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AutoCompactEnvOverride {
+    /// The raw value, as written.
+    pub value: String,
+    /// Where it is set: `"app"` (this app's own environment, which every `claude` it starts
+    /// inherits) or `"settings"` (the `env` block of `~/.claude/settings.json`).
+    pub source: String,
+}
+
+/// Claude Code's auto-compact window as `~/.claude/settings.json` sets it, for the panel.
+///
+/// What really decides a session's window, highest first: the environment variable, then the
+/// settings files (in one file, a model's `modelSettings` entry beats the top-level value), then
+/// Anthropic's server-side choice ("auto" — an experiment that has been 400k on 1M models).
+/// A repository's own `.claude/settings.json` can outrank the user file too; that is per
+/// repository and not read here — each conversation's context ring shows where it really
+/// compacts (`get_context_usage`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
+pub struct AutoCompactWindowSettings {
+    /// The top-level `autoCompactWindow`, when it is one Claude Code honours. `None` = auto.
+    pub window: Option<u32>,
+    /// A top-level value Claude Code ignores (a string such as `"500k"`, a size under 100k…),
+    /// as written — so the panel can say the file holds a dead value instead of showing "auto"
+    /// with no explanation.
+    pub ignored_value: Option<String>,
+    /// Per-model sizes (`/autocompact`): each beats the top-level value for its model.
+    pub per_model: Vec<ModelAutoCompactWindow>,
+    /// Set when the environment variable is present: it outranks every settings file, so a
+    /// choice written here would not hold — the panel disables the control and says why.
+    pub env_override: Option<AutoCompactEnvOverride>,
+}
+
+/// Read Claude Code's auto-compact window from `~/.claude/settings.json` (plus the environment
+/// variable that outranks it). Absent file → auto. A present but unparseable file is an error,
+/// never a silent "auto": the CLI itself would refuse the file.
+pub fn read_auto_compact_window() -> Result<AutoCompactWindowSettings, String> {
+    let home = home_dir().ok_or("home directory ($HOME) not found")?;
+    let path = home.join(".claude/settings.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
+        Err(e) => return Err(format!("unable to read settings.json: {e}")),
+    };
+    let app_env = std::env::var(AUTO_COMPACT_WINDOW_ENV).ok();
+    auto_compact_window_from_settings(&text, app_env.as_deref())
+}
+
+/// A size the CLI honours: a whole number of tokens, at least [`AUTO_COMPACT_WINDOW_MIN`].
+fn honoured_window(v: &serde_json::Value) -> Option<u32> {
+    v.as_u64()
+        .filter(|n| *n >= u64::from(AUTO_COMPACT_WINDOW_MIN))
+        .and_then(|n| u32::try_from(n).ok())
+}
+
+/// Pure: the auto-compact picture of one settings.json document, with the app's own value of
+/// the environment variable (`app_env`). Testable without the filesystem or the process env.
+fn auto_compact_window_from_settings(
+    text: &str,
+    app_env: Option<&str>,
+) -> Result<AutoCompactWindowSettings, String> {
+    let root: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("settings.json unreadable: {e}"))?;
+    let mut out = AutoCompactWindowSettings::default();
+    match root.get("autoCompactWindow") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(v) => match honoured_window(v) {
+            Some(n) => out.window = Some(n),
+            None => out.ignored_value = Some(v.to_string()),
+        },
+    }
+    if let Some(models) = root.get("modelSettings").and_then(|v| v.as_object()) {
+        for (model, entry) in models {
+            match entry.get("autoCompactWindow") {
+                Some(serde_json::Value::String(s)) if s == "auto" => out
+                    .per_model
+                    .push(ModelAutoCompactWindow { model: model.clone(), window: None }),
+                Some(v) => {
+                    if let Some(n) = honoured_window(v) {
+                        out.per_model
+                            .push(ModelAutoCompactWindow { model: model.clone(), window: Some(n) });
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    let settings_env = root
+        .get("env")
+        .and_then(|env| env.get(AUTO_COMPACT_WINDOW_ENV))
+        .and_then(|v| match v {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        });
+    // The settings `env` block is applied over the inherited environment, so it wins when both
+    // are set — name that one.
+    out.env_override = settings_env
+        .filter(|s| !s.trim().is_empty())
+        .map(|value| AutoCompactEnvOverride { value, source: "settings".into() })
+        .or_else(|| {
+            app_env
+                .filter(|s| !s.trim().is_empty())
+                .map(|value| AutoCompactEnvOverride { value: value.to_string(), source: "app".into() })
+        });
+    Ok(out)
+}
+
+/// Set Claude Code's auto-compact window for every model: `Some(tokens)` writes the top-level
+/// `autoCompactWindow`, `None` removes it (auto — Anthropic's own size). Either way the
+/// per-model sizes `/autocompact` saved are removed too, since they would beat the choice for
+/// their model; the panel says so before the user picks. Same safety as
+/// [`set_output_style`]: fresh read, atomic order-preserving write under `SETTINGS_WRITE_LOCK`.
+///
+/// Claude Code reads the size when a session STARTS (verified on 2.1.335: neither a later
+/// settings.json write nor `apply_flag_settings` moves a running session's window; only
+/// `/autocompact` typed in it does), so this reaches conversations started afterwards.
+pub fn set_auto_compact_window(window: Option<u32>) -> Result<(), String> {
+    let home = home_dir().ok_or("home directory ($HOME) not found")?;
+    write_settings(&home, |text| apply_auto_compact_window(text, window))
+}
+
+/// Pure transform behind [`set_auto_compact_window`]: refuses a size the CLI would ignore.
+fn apply_auto_compact_window(text: &str, window: Option<u32>) -> Result<String, String> {
+    if let Some(n) = window.filter(|n| *n < AUTO_COMPACT_WINDOW_MIN) {
+        return Err(format!(
+            "{n} tokens is under the {AUTO_COMPACT_WINDOW_MIN} Claude Code accepts for an auto-compact window"
+        ));
+    }
+    let mut root: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("settings.json unreadable: {e}"))?;
+    let obj = root
+        .as_object_mut()
+        .ok_or("settings.json is not a JSON object")?;
+    match window {
+        Some(n) => {
+            obj.insert("autoCompactWindow".to_string(), serde_json::Value::from(n));
+        }
+        None => {
+            obj.remove("autoCompactWindow");
+        }
+    }
+    let mut drop_model_settings = false;
+    if let Some(models) = obj.get_mut("modelSettings").and_then(|v| v.as_object_mut()) {
+        models.retain(|_, entry| match entry.as_object_mut() {
+            Some(map) => {
+                map.remove("autoCompactWindow");
+                !map.is_empty()
+            }
+            // Not an object: not ours to judge — leave it as it was.
+            None => true,
+        });
+        drop_model_settings = models.is_empty();
+    }
+    if drop_model_settings {
+        obj.remove("modelSettings");
+    }
+    serde_json::to_string_pretty(&root).map_err(|e| format!("JSON serialization: {e}"))
+}
+
 /// Replace `path` atomically: write a sibling temp file, then rename over the
 /// target so a crash mid-write can never leave a truncated file. The temp name is
 /// unique per call (pid + a monotonic counter) so two concurrent writes to the same
@@ -1728,6 +1905,97 @@ fn unquote(s: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_compact_window_absent_is_auto() {
+        let s = auto_compact_window_from_settings(r#"{"language":"french"}"#, None).unwrap();
+        assert_eq!(s, AutoCompactWindowSettings::default());
+    }
+
+    #[test]
+    fn auto_compact_window_reads_top_level_and_per_model_sizes() {
+        let s = auto_compact_window_from_settings(
+            r#"{"autoCompactWindow":1000000,"modelSettings":{"claude-haiku-5-5":{"autoCompactWindow":300000},"claude-opus-5-5":{"autoCompactWindow":"auto"},"claude-fable-5-2":{"effortLevel":"high"}}}"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(s.window, Some(1_000_000));
+        assert_eq!(s.ignored_value, None);
+        assert_eq!(
+            s.per_model,
+            vec![
+                ModelAutoCompactWindow { model: "claude-haiku-5-5".into(), window: Some(300_000) },
+                ModelAutoCompactWindow { model: "claude-opus-5-5".into(), window: None },
+            ]
+        );
+    }
+
+    #[test]
+    fn auto_compact_window_values_the_cli_ignores_are_reported_not_honoured() {
+        // Both verified live on claude 2.1.335: the session fell back to the model's window.
+        for raw in [r#""500k""#, "50000", "true"] {
+            let s = auto_compact_window_from_settings(&format!(r#"{{"autoCompactWindow":{raw}}}"#), None)
+                .unwrap();
+            assert_eq!(s.window, None, "{raw}");
+            assert_eq!(s.ignored_value.as_deref(), Some(raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn auto_compact_window_env_override_prefers_the_settings_env_block() {
+        let s = auto_compact_window_from_settings(r#"{}"#, Some("400000")).unwrap();
+        assert_eq!(
+            s.env_override,
+            Some(AutoCompactEnvOverride { value: "400000".into(), source: "app".into() })
+        );
+        let s = auto_compact_window_from_settings(
+            r#"{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":200000}}"#,
+            Some("400000"),
+        )
+        .unwrap();
+        assert_eq!(
+            s.env_override,
+            Some(AutoCompactEnvOverride { value: "200000".into(), source: "settings".into() })
+        );
+        let s = auto_compact_window_from_settings(r#"{}"#, Some("  ")).unwrap();
+        assert_eq!(s.env_override, None, "a blank variable is not an override");
+    }
+
+    #[test]
+    fn auto_compact_window_errors_on_malformed_document() {
+        assert!(auto_compact_window_from_settings("{ not json", None).is_err());
+    }
+
+    #[test]
+    fn apply_auto_compact_window_sets_the_size_and_clears_per_model_sizes() {
+        let before = r#"{"language":"french","modelSettings":{"claude-haiku-5-5":{"autoCompactWindow":300000},"claude-opus-5-5":{"autoCompactWindow":"auto","effortLevel":"high"}},"theme":"dark"}"#;
+        let after = apply_auto_compact_window(before, Some(1_000_000)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(v["autoCompactWindow"], 1_000_000);
+        assert!(v["modelSettings"].get("claude-haiku-5-5").is_none(), "an emptied entry goes");
+        assert_eq!(
+            v["modelSettings"]["claude-opus-5-5"],
+            serde_json::json!({"effortLevel":"high"}),
+            "the model's other settings stay"
+        );
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["language", "modelSettings", "theme", "autoCompactWindow"]);
+    }
+
+    #[test]
+    fn apply_auto_compact_window_auto_removes_the_key_and_an_emptied_model_settings() {
+        let before = r#"{"autoCompactWindow":400000,"modelSettings":{"claude-haiku-5-5":{"autoCompactWindow":300000}}}"#;
+        let after = apply_auto_compact_window(before, None).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&after).unwrap(), serde_json::json!({}));
+        // Writing on a file that never had one is fine too.
+        assert_eq!(apply_auto_compact_window("{}", None).unwrap().trim(), "{}");
+    }
+
+    #[test]
+    fn apply_auto_compact_window_refuses_a_size_the_cli_would_ignore() {
+        assert!(apply_auto_compact_window("{}", Some(99_999)).is_err());
+        assert!(apply_auto_compact_window("{}", Some(AUTO_COMPACT_WINDOW_MIN)).is_ok());
+    }
 
     #[test]
     fn frontmatter_reads_the_effort_key() {

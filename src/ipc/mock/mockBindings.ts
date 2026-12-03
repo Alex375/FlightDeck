@@ -3,6 +3,7 @@
 // Selected at runtime by provider.ts when window.__TAURI_INTERNALS__ is absent.
 
 import type {
+  AutoCompactWindowSettings,
   CopyOutcome,
   LaunchTarget,
   ServerFacts,
@@ -1484,6 +1485,14 @@ function mockSpendReport(): SpendReport {
 
 /** Mock-only: the current global output style, so a set is reflected by the next get. */
 let mockOutputStyle = "default";
+// Settings → Behavior → Auto-compact window, for the browser mock: one /autocompact per-model
+// size so the panel's notes render too.
+let mockAutoCompactWindow: AutoCompactWindowSettings = {
+  window: null,
+  ignored_value: null,
+  per_model: [{ model: "claude-haiku-5-5", window: 300_000 }],
+  env_override: null,
+};
 const mockPermissionRules: PermissionRule[] = [];
 const mockPluginOverrides: PluginOverride[] = [];
 
@@ -1601,6 +1610,13 @@ export const mockCommands = {
   },
   async setOutputStyle(style: string): Promise<Result<null, string>> {
     mockOutputStyle = style;
+    return ok(null);
+  },
+  async getAutoCompactWindow(): Promise<Result<AutoCompactWindowSettings, string>> {
+    return ok(mockAutoCompactWindow);
+  },
+  async setAutoCompactWindow(window: number | null): Promise<Result<null, string>> {
+    mockAutoCompactWindow = { ...mockAutoCompactWindow, window, ignored_value: null, per_model: [] };
     return ok(null);
   },
 

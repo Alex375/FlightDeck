@@ -73,6 +73,18 @@ pub struct Assembler {
     /// `assistant` line of another id had its stream compacted away by a reattach replay,
     /// so its own `message.usage` is the only fill of the context meter left to read.
     last_root_message_start: Option<String>,
+    /// How many MAIN-THREAD model calls have reported their usage (a root `message_start`, or
+    /// the assembled line standing in for one a replay dropped). Stamped on a
+    /// `get_context_usage` query when it goes out: its token count is only taken if no newer
+    /// call measured the context in the meantime (see [`Self::apply_cli_context_usage`]).
+    root_calls: u64,
+    /// A turn ended or the conversation was compacted since Claude Code was last asked for
+    /// its own reading of the context (`get_context_usage`) — the session actor asks again.
+    context_refresh_due: bool,
+    /// Claude Code has answered `get_context_usage` with a window in this process: from then
+    /// on `result.modelUsage[…].contextWindow` — the MODEL's window, not the one the CLI
+    /// compacts against — no longer moves the ring's denominator.
+    cli_window_known: bool,
     /// Last CONFIRMED (model-felt) control values we announced in the timeline, as
     /// friendly labels. Distinct from `state` (which updates optimistically on a
     /// click): a "control changed" notice fires ONLY when a confirmed source moves
@@ -488,6 +500,44 @@ struct ToolUse {
 impl Assembler {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Is Claude Code's own reading of the context (`get_context_usage`) due — a turn ended or
+    /// the conversation was compacted since the last ask? Clears the flag and hands back the
+    /// count of main-thread model calls seen so far, to stamp on the query (see
+    /// [`Self::apply_cli_context_usage`]).
+    pub fn take_context_refresh(&mut self) -> Option<u64> {
+        std::mem::take(&mut self.context_refresh_due).then_some(self.root_calls)
+    }
+
+    /// Ask again: a query went out on a link that is gone, its answer with it.
+    pub fn request_context_refresh(&mut self) {
+        self.context_refresh_due = true;
+    }
+
+    /// Apply Claude Code's own reading of the context, as `get_context_usage` answered a
+    /// query sent when `asked_at` main-thread calls had been seen. The state event, when it
+    /// changed anything.
+    ///
+    /// - The WINDOW is always taken: it is the one Claude Code compacts against, which
+    ///   `result.modelUsage` does not tell (1M there, 400k here — verified live).
+    /// - The TOKEN count only replaces a figure that measures nothing current: none yet, or
+    ///   the boundary's `post_tokens` after a compaction (it left `context_usage` empty and
+    ///   counts neither system prompt nor tools). A measured call's count is exact and stays —
+    ///   at a turn end the two agree, mid-turn Claude Code's is an estimate lagging the newest
+    ///   `message_start`. And only when no call measured the context since the query went
+    ///   out (`asked_at`): a newer `message_start` is fresher than any answer.
+    pub fn apply_cli_context_usage(&mut self, usage: &control::CliContextUsage, asked_at: u64) -> Option<SessionEvent> {
+        let before = (self.state.context_tokens, self.state.context_window, self.state.auto_compact_threshold);
+        self.cli_window_known = true;
+        self.state.context_window = Some(usage.max_tokens);
+        self.state.auto_compact_threshold = usage.auto_compact_threshold;
+        let unmeasured = self.state.context_tokens.is_none() || self.state.context_usage.is_none();
+        if unmeasured && asked_at == self.root_calls && usage.total_tokens > 0 {
+            self.state.context_tokens = Some(usage.total_tokens);
+        }
+        let after = (self.state.context_tokens, self.state.context_window, self.state.auto_compact_threshold);
+        (after != before).then(|| self.state_event())
     }
 
     /// This session's `claude` runs on `server`: from now on, the values it reports that the
@@ -1292,6 +1342,9 @@ impl Assembler {
             // ring drops to the compacted size at once. (A manual `/compact` ends on a
             // model-call-free `result` that must not then zero it — see `ingest_result`.)
             SystemMsg::CompactBoundary { compact_metadata, uuid } => {
+                // `post_tokens` counts the kept messages only, not the system prompt and tools
+                // every call carries: Claude Code's own reading comes right after.
+                self.context_refresh_due = true;
                 let info = CompactInfo::from_wire(compact_metadata);
                 if let Some(post) = info.post_tokens {
                     self.state.context_tokens = Some(post);
@@ -2114,6 +2167,7 @@ impl Assembler {
                     }
                     let usage = event.get("message").and_then(|m| m.get("usage"));
                     if let Some(used) = usage.and_then(context_used_from_usage) {
+                        self.root_calls += 1;
                         if self.state.context_tokens != Some(used) {
                             self.state.context_tokens = Some(used);
                             state_changed = true;
@@ -2485,6 +2539,7 @@ impl Assembler {
                 self.last_root_message_start = Some(id.clone());
                 let usage = a.message.get("usage");
                 if let Some(used) = usage.and_then(context_used_from_usage).filter(|&used| used > 0) {
+                    self.root_calls += 1;
                     if self.state.context_tokens != Some(used) {
                         self.state.context_tokens = Some(used);
                         state_changed = true;
@@ -2824,13 +2879,21 @@ impl Assembler {
                 self.state.context_usage = Some(breakdown);
             }
         }
-        // Authoritative window for THIS session's model (distinguishes 200k vs 1M).
-        // Only updates when the result reports the session model's own entry — a
-        // sub-agent-only turn returns None and keeps the last known window.
-        if let Some(window) =
-            context_window_from_model_usage(&r.model_usage, self.state.model.as_deref())
-        {
-            self.state.context_window = Some(window);
+        // Claude Code's own reading of the context (window it compacts against, its
+        // threshold) is asked for after every turn — see `apply_cli_context_usage`.
+        self.context_refresh_due = true;
+        // The window of THIS session's model (distinguishes 200k vs 1M) — only until Claude
+        // Code has said which window it compacts against, which can be smaller (an
+        // experiment, `/autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`): a fallback for a CLI
+        // that cannot answer `get_context_usage`. Only updates when the result reports the
+        // session model's own entry — a sub-agent-only turn returns None and keeps the last
+        // known window.
+        if !self.cli_window_known {
+            if let Some(window) =
+                context_window_from_model_usage(&r.model_usage, self.state.model.as_deref())
+            {
+                self.state.context_window = Some(window);
+            }
         }
         // What the whole session has consumed, every agent included: the CLI's cumulative
         // `modelUsage` snapshot, REPLACED (never summed, never max'd — a `/clear` legitimately
@@ -4404,6 +4467,105 @@ mod tests {
         // last iteration: 2000 + 18000 + 0 = 20000 (NOT the top-level 1).
         assert_eq!(asm.state().context_tokens, Some(20_000));
         assert_eq!(asm.state().context_window, Some(1_000_000));
+    }
+
+    /// A Fable 5.2 turn end as claude 2.1.335 reports it: one call of `ctx` tokens, and
+    /// `modelUsage` naming the MODEL's 1M window.
+    fn fable_result(ctx: u64) -> CliMessage {
+        serde_json::from_value(serde_json::json!({
+            "type": "result", "subtype": "success", "is_error": false, "result": "ok", "session_id": "s", "uuid": "u",
+            "usage": {"input_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": ctx - 2,
+                      "iterations": [{"input_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": ctx - 2}]},
+            "modelUsage": {"claude-fable-5-2": {"inputTokens": 2, "contextWindow": 1000000}}
+        }))
+        .unwrap()
+    }
+
+    fn root_message_start(id: &str, ctx: u64) -> CliMessage {
+        serde_json::from_value(serde_json::json!({
+            "type": "stream_event", "session_id": "s", "parent_tool_use_id": null,
+            "event": {"type": "message_start", "message": {"id": id, "usage": {
+                "input_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": ctx - 2, "output_tokens": 1}}}
+        }))
+        .unwrap()
+    }
+
+    /// What `get_context_usage` answered live for that session: it compacts at 367k of 400k.
+    fn fable_cli_reading(total_tokens: u64) -> control::CliContextUsage {
+        control::CliContextUsage { total_tokens, max_tokens: 400_000, auto_compact_threshold: Some(367_000) }
+    }
+
+    /// The bug: the ring divided by `modelUsage`'s 1M while Claude Code compacted at 367k of a
+    /// 400k window — 36 % shown when the conversation got compacted. Once Claude Code has said
+    /// which window it compacts against, that one is the denominator, and a later `result`
+    /// naming the model's 1M does not take it back.
+    #[test]
+    fn claude_code_s_compaction_window_replaces_the_model_s_and_holds() {
+        let mut asm = Assembler::new();
+        let _ = asm.set_model("claude-fable-5-2");
+        asm.ingest(&root_message_start("m1", 365_000));
+        asm.ingest(&fable_result(365_000));
+        // Before Claude Code answered: the model's window is the fallback.
+        assert_eq!(asm.state().context_window, Some(1_000_000));
+        let asked_at = asm.take_context_refresh().expect("a turn end asks for Claude Code's reading");
+        assert_eq!(asm.take_context_refresh(), None, "asked once per turn end");
+
+        let ev = asm.apply_cli_context_usage(&fable_cli_reading(365_001), asked_at);
+        assert!(matches!(ev, Some(SessionEvent::State(_))), "the ring must learn it: {ev:?}");
+        assert_eq!(asm.state().context_window, Some(400_000));
+        assert_eq!(asm.state().auto_compact_threshold, Some(367_000));
+        // The call's own measure stays (exact; Claude Code's agrees to a token or so).
+        assert_eq!(asm.state().context_tokens, Some(365_000));
+
+        // The next turn: modelUsage still says 1M — the compaction window holds.
+        asm.ingest(&root_message_start("m2", 366_000));
+        asm.ingest(&fable_result(366_000));
+        assert_eq!(asm.state().context_window, Some(400_000));
+        // Same answer again: nothing to tell the front.
+        let asked_at = asm.take_context_refresh().unwrap();
+        assert!(asm.apply_cli_context_usage(&fable_cli_reading(366_000), asked_at).is_none());
+    }
+
+    /// After a compaction the boundary's `post_tokens` counts the kept messages only; Claude
+    /// Code's reading adds the system prompt and tools (verified live: 30 417 vs 56 925, the
+    /// next call measuring 65 040) — it replaces the boundary's figure. But never a figure a
+    /// newer call measured: mid-turn, Claude Code's count lags the latest `message_start`.
+    #[test]
+    fn after_a_compaction_claude_code_s_count_replaces_post_tokens_unless_a_call_measured_since() {
+        let boundary = |post: u64| -> CliMessage {
+            serde_json::from_value(serde_json::json!({"type": "system", "subtype": "compact_boundary", "session_id": "s",
+                "compact_metadata": {"trigger": "auto", "pre_tokens": 165_572, "post_tokens": post}}))
+            .unwrap()
+        };
+        let mut asm = Assembler::new();
+        asm.ingest(&root_message_start("m1", 151_586));
+        asm.ingest(&boundary(30_417));
+        assert_eq!(asm.state().context_tokens, Some(30_417));
+        let asked_at = asm.take_context_refresh().expect("a compaction asks for Claude Code's reading");
+        asm.apply_cli_context_usage(&fable_cli_reading(56_925), asked_at);
+        assert_eq!(asm.state().context_tokens, Some(56_925));
+
+        // Again — but this time the next call lands before the answer: its measure wins.
+        asm.ingest(&boundary(30_417));
+        let asked_at = asm.take_context_refresh().unwrap();
+        asm.ingest(&root_message_start("m2", 65_040));
+        asm.apply_cli_context_usage(&fable_cli_reading(56_925), asked_at);
+        assert_eq!(asm.state().context_tokens, Some(65_040));
+        assert_eq!(asm.state().context_window, Some(400_000), "the window is taken all the same");
+    }
+
+    /// Auto-compact switched off: no threshold to show, whatever number came with it.
+    #[test]
+    fn no_auto_compact_threshold_when_claude_code_has_none() {
+        let mut asm = Assembler::new();
+        asm.ingest(&fable_result(20_000));
+        let asked_at = asm.take_context_refresh().unwrap();
+        asm.apply_cli_context_usage(
+            &control::CliContextUsage { total_tokens: 20_000, max_tokens: 200_000, auto_compact_threshold: None },
+            asked_at,
+        );
+        assert_eq!(asm.state().auto_compact_threshold, None);
+        assert_eq!(asm.state().context_window, Some(200_000));
     }
 
     /// A `result` line carrying only the timing fields under test.

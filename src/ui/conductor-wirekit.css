@@ -668,6 +668,9 @@
 .wf-pop-bar { height:5px; border-radius:999px; background:var(--wf-panel-3); overflow:hidden; }
 .wf-pop-bar > i { display:block; height:100%; background:var(--wf-tx-lo); border-radius:999px; }
 .wf-pop-bar > i.warn { background:var(--wf-att); }
+/* The context bar, with a tick where Claude Code auto-compacts (outside .wf-pop-bar's clip). */
+.wf-ctx-bar { position:relative; }
+.wf-ctx-tick { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; border-radius:1px; background:var(--wf-tx-hi); box-shadow:0 0 0 1.5px var(--wf-panel-2); pointer-events:none; }
 .wf-pop-sub { font-size:10.5px; color:var(--wf-tx-xlo); }
 .wf-pop-ctx-line { font-size:12.5px; color:var(--wf-tx-hi); font-variant-numeric:tabular-nums; }
 .wf-pop-ctx-line .wf-pop-ctx-pct { color:var(--wf-tx-lo); }

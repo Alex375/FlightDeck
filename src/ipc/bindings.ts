@@ -1907,6 +1907,33 @@ async setOutputStyle(style: string) : Promise<Result<null, string>> {
 }
 },
 /**
+ * Claude Code's auto-compact window as `~/.claude/settings.json` sets it (top-level size,
+ * per-model sizes from `/autocompact`, and the environment variable that outranks both). A
+ * broken settings.json errors rather than silently reading as "auto". The window a RUNNING
+ * session really uses travels on `SessionStatePayload.context_window` (`get_context_usage`).
+ */
+async getAutoCompactWindow() : Promise<Result<AutoCompactWindowSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_auto_compact_window") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Set Claude Code's auto-compact window for every model (`null` = auto, Anthropic's own size),
+ * clearing the per-model sizes `/autocompact` saved. Reaches conversations started afterwards:
+ * a running session keeps the window it started with. Blocking file IO runs off the runtime.
+ */
+async setAutoCompactWindow(window: number | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_auto_compact_window", { window }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Claude Code's own MCP rules and plugin on/off, from the managed, local, project
  * (`repo_path`) and user settings files — the baseline Flight Deck's cascade starts from
  * ("Default"). Blocking file IO runs off the async runtime.
@@ -3967,6 +3994,49 @@ export type ArtifactHostEventKind =
  * than leaving the click to do nothing.
  */
 "download_refused"
+/**
+ * `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, found where a session Flight Deck starts would see it.
+ */
+export type AutoCompactEnvOverride = { 
+/**
+ * The raw value, as written.
+ */
+value: string; 
+/**
+ * Where it is set: `"app"` (this app's own environment, which every `claude` it starts
+ * inherits) or `"settings"` (the `env` block of `~/.claude/settings.json`).
+ */
+source: string }
+/**
+ * Claude Code's auto-compact window as `~/.claude/settings.json` sets it, for the panel.
+ * 
+ * What really decides a session's window, highest first: the environment variable, then the
+ * settings files (in one file, a model's `modelSettings` entry beats the top-level value), then
+ * Anthropic's server-side choice ("auto" — an experiment that has been 400k on 1M models).
+ * A repository's own `.claude/settings.json` can outrank the user file too; that is per
+ * repository and not read here — each conversation's context ring shows where it really
+ * compacts (`get_context_usage`).
+ */
+export type AutoCompactWindowSettings = { 
+/**
+ * The top-level `autoCompactWindow`, when it is one Claude Code honours. `None` = auto.
+ */
+window: number | null; 
+/**
+ * A top-level value Claude Code ignores (a string such as `"500k"`, a size under 100k…),
+ * as written — so the panel can say the file holds a dead value instead of showing "auto"
+ * with no explanation.
+ */
+ignored_value: string | null; 
+/**
+ * Per-model sizes (`/autocompact`): each beats the top-level value for its model.
+ */
+per_model: ModelAutoCompactWindow[]; 
+/**
+ * Set when the environment variable is present: it outranks every settings file, so a
+ * choice written here would not hold — the panel disables the control and says why.
+ */
+env_override: AutoCompactEnvOverride | null }
 /**
  * Which agent backend a new conversation runs on — the IPC discriminant
  * [`spawn_session`] dispatches on. Serialized lowercase to match the front's
@@ -6179,6 +6249,19 @@ preview: string;
  */
 ranges: HitRange[] }
 /**
+ * One per-model auto-compact size, as `/autocompact` saves it:
+ * `modelSettings.<model>.autoCompactWindow` in `~/.claude/settings.json`.
+ */
+export type ModelAutoCompactWindow = { 
+/**
+ * The settings key: a canonical model name such as `claude-opus-5-5`.
+ */
+model: string; 
+/**
+ * The size in tokens, or `None` for `"auto"` (Claude Code's own choice for that model).
+ */
+window: number | null }
+/**
  * One model's share of a [`SessionUsage`].
  */
 export type ModelTokenUsage = { 
@@ -7598,11 +7681,23 @@ context_tokens: number | null;
  */
 context_usage: TokenUsage | null; 
 /**
- * Size of the active model's context window (from `result.modelUsage[…].contextWindow`,
- * e.g. 200k or 1M for Opus in 1M mode). `None` until a `result` reports it; once
- * known it is kept across turns that omit it. The ring's denominator.
+ * The context window the ring divides by: the one Claude Code COMPACTS against, as its
+ * `get_context_usage` reports it (`maxTokens`) after each turn and each compaction —
+ * smaller than the model's own window when an experiment, `/autocompact` or
+ * `CLAUDE_CODE_AUTO_COMPACT_WINDOW` says so (Fable 5.2: 400k of 1M, verified live). Until
+ * the CLI has answered, and for a CLI that cannot, the model's window from
+ * `result.modelUsage[…].contextWindow` (e.g. 200k or 1M for Opus in 1M mode). Codex: its
+ * `modelContextWindow`. `None` until one of those reports it; once known it is kept
+ * across turns that omit it.
  */
 context_window: number | null; 
+/**
+ * Where Claude Code compacts the conversation on its own (`get_context_usage`'s
+ * `autoCompactThreshold`) — a little under `context_window`, which leaves room for the
+ * summary. `None` when auto-compact is off, before the CLI has answered, and from Codex.
+ * `serde(default)`: optional on the TypeScript side, like `session_usage`.
+ */
+auto_compact_threshold?: number | null; 
 /**
  * Latest subscription rate-limit snapshot (from `rate_limit_event`). `None` until
  * the CLI emits one. NOTE: the stream only carries status + reset, NOT a usage

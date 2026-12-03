@@ -70,6 +70,7 @@ import {
 import { VoiceAgentSection } from "./VoiceAgentSection";
 import { ComposerSection } from "./ComposerSection";
 import { OutputStylePrefs } from "./OutputStyleSection";
+import { AutoCompactPrefs } from "./AutoCompactSection";
 import { OptionCardRail, PageHead, SettingsGroup, SubTabs, ToggleRow } from "./SettingsKit";
 import { SETTINGS_INDEX, searchSettings, type SettingEntry } from "./settingsSearch";
 import { CONVERSATION_PANEL_CHORD } from "../../ui/shortcuts";
@@ -502,6 +503,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
                 {claudeCodeSub === "behavior" && (
                   <>
                     <OutputStylePrefs />
+                    <AutoCompactPrefs />
                     <PermissionPrefs />
                     <LongRunningWorkPrefs />
                     <CodeModePrefs />

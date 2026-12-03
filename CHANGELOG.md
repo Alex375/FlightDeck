@@ -9,6 +9,11 @@ that section and uses it as the GitHub release description, which the app displa
 as-is. The install instructions block (after the `<!-- gh-only -->` marker) is added
 by `release.yml` and stays **only** on the GitHub page — it does not appear in the app.
 
+## v2.23.0
+
+- **Auto-compact window setting**: choose when Claude Code summarizes a long conversation — Auto (Anthropic's size, now near 400k on most 1M models), 200k, 400k, 600k or the full 1M. Settings → Claude Code → Behavior. Applies to conversations started afterwards.
+- **Accurate context ring**: the ring now measures against the size at which Claude Code really compacts, and shows where auto-compaction will kick in — no more surprise compaction at 36 %.
+
 ## v2.22.0
 
 - **Code Mode** (experimental, opt-in): new conversations can start in Claude Code's Code Mode, where the model chains several tool calls in one step. Turn it on in Settings → Claude Code → Behavior.

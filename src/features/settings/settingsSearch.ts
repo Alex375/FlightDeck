@@ -77,6 +77,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { title: "Move long tasks to the background", section: "claudeCode", sub: "behavior", group: "Long-running work", keywords: "mcp task tool call background backgrounding auto long running slow sub-agent subagent arriere-plan fond tache longue lente CLAUDE_AUTO_BACKGROUND_TASKS" },
   { title: "Start new conversations in Code Mode", section: "claudeCode", sub: "behavior", group: "Code Mode (experimental)", keywords: "code mode experimental javascript repl script tool calls one step scripts mode code experimental" },
   { title: "Output style", section: "claudeCode", sub: "behavior", group: "Output style", keywords: "writing tone concise explanatory style sortie ton" },
+  { title: "Auto-compact window", section: "claudeCode", sub: "behavior", group: "Auto-compact window", keywords: "autocompact compact compaction context window 1m 400k summarize summary long session contexte fenetre compactage resume CLAUDE_CODE_AUTO_COMPACT_WINDOW" },
   { title: `Keep the ${MACHINE} awake`, section: "general", sub: "system", group: "Caffeinate", keywords: "sleep veille caffeinate energy" },
   { title: "Closed-lid authorization", section: "general", sub: "system", group: "Caffeinate", keywords: "lid closed capot fermé night watch insomnia pmset disablesleep sudo admin password autorisation" },
   { title: "Battery floor", section: "general", sub: "system", group: "Caffeinate", keywords: "battery batterie seuil floor percent lid closed night watch insomnia" },
