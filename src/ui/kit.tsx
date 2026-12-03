@@ -729,7 +729,8 @@ export interface Ctx {
   pct: number;
   /** Tokens currently in context, pre-formatted ("—" when `usedKnown` is false). */
   used: string;
-  /** The model's context window, pre-formatted ("—" when `windowKnown` is false). */
+  /** The context window, pre-formatted ("—" when `windowKnown` is false) — for Claude the
+   *  one Claude Code compacts against, which can be smaller than the model's. */
   max: string;
   /** Whether `used` is a real count: the first root model call of a turn reports it,
    *  and a reloaded transcript carries it. */
@@ -739,6 +740,10 @@ export interface Ctx {
    *  conversation's whole first turn — and after a reload until the next turn ends.
    *  Nothing may draw a fill while it is false: there is no honest percentage yet. */
   windowKnown: boolean;
+  /** Where Claude Code compacts the conversation on its own — only when it said so (its
+   *  `get_context_usage`) and the window is known: `at` pre-formatted, `pct` its place on
+   *  the bar. Absent when auto-compact is off, for Codex, and for a CLI that cannot tell. */
+  autoCompact?: { at: string; pct: number };
 }
 
 /** Subscription plan (rate-limit) snapshot, surfaced from `rate_limit_event`.
@@ -1180,9 +1185,19 @@ export function ContextUsageBody({
           <div className="wf-pop-ctx-line wf-mono">
             {ctx.used}/{ctx.max} tokens <span className={warn ? "warn" : "wf-pop-ctx-pct"}>({ctx.pct}%)</span>
           </div>
-          <div className="wf-pop-bar">
-            <i className={warn ? "warn" : ""} style={{ width: ctx.pct + "%" }} />
+          <div className="wf-ctx-bar">
+            <div className="wf-pop-bar">
+              <i className={warn ? "warn" : ""} style={{ width: ctx.pct + "%" }} />
+            </div>
+            {ctx.autoCompact ? (
+              <span className="wf-ctx-tick" style={{ left: ctx.autoCompact.pct + "%" }} aria-hidden="true" />
+            ) : null}
           </div>
+          {ctx.autoCompact ? (
+            <div className="wf-pop-sub wf-mono">
+              Auto-compacts at {ctx.autoCompact.at} ({ctx.autoCompact.pct}%)
+            </div>
+          ) : null}
         </>
       ) : (
         // The window size is only reported at the END of a turn, so during the first
@@ -1303,7 +1318,7 @@ export function ContextRing({
           className={"wf-ring" + (warn ? " warn" : "") + (ctx.windowKnown ? "" : " pending")}
           title={
             ctx.windowKnown
-              ? "Context " + ctx.used + " / " + ctx.max
+              ? ctxTitle(ctx)
               : "Context window not known until the turn ends — open for plan usage"
           }
         >
@@ -1331,6 +1346,12 @@ export function ContextRing({
   );
 }
 
+/** "Context 365k / 400k · auto-compacts at 367k" — the hover title of every context meter. */
+function ctxTitle(ctx: Ctx): string {
+  const base = `Context ${ctx.used} / ${ctx.max}`;
+  return ctx.autoCompact ? `${base} · auto-compacts at ${ctx.autoCompact.at}` : base;
+}
+
 /** The gauge icon + fill bar + percentage — shared by the read-only {@link ContextMeter}
  *  and the clickable {@link ContextMeterMenu} trigger, so both read identically. */
 function meterBody(ctx: Ctx) {
@@ -1352,7 +1373,7 @@ function meterBody(ctx: Ctx) {
 export function ContextMeter({ ctx }: { ctx: Ctx }) {
   const warn = ctx.pct >= 70;
   return (
-    <span className={"wf-ctxm" + (warn ? " warn" : "")} title={`Context ${ctx.used} / ${ctx.max}`}>
+    <span className={"wf-ctxm" + (warn ? " warn" : "")} title={ctxTitle(ctx)}>
       {meterBody(ctx)}
     </span>
   );
@@ -1378,7 +1399,7 @@ export function ContextMeterMenu({
       trigger={
         <button
           className={"wf-ctxm wf-ctxm-btn" + (warn ? " warn" : "")}
-          title={`Context ${ctx.used} / ${ctx.max}`}
+          title={ctxTitle(ctx)}
         >
           {meterBody(ctx)}
         </button>

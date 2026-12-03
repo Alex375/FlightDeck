@@ -780,6 +780,54 @@ pub fn get_usage_request(request_id: &str) -> Value {
     control_request(request_id, json!({ "subtype": "get_usage" }))
 }
 
+/// `get_context_usage` — Claude Code's OWN reading of the conversation's context window, the
+/// one its `/context` shows and its auto-compaction acts on. `detail:"summary"` answers from
+/// the last response's usage plus local estimates, without the per-category token-count API
+/// calls `"full"` makes — cheap enough to ask at every turn end.
+///
+/// The context ring needs it because the window `result.modelUsage[…].contextWindow` reports
+/// is the MODEL's, not the one Claude Code compacts against. VERIFIED live (2.1.335, Fable
+/// 5.2): modelUsage said 1 000 000 while this answered `maxTokens: 400000`,
+/// `autoCompactThreshold: 367000`, `autocompactSource: "experiment"` — and the conversation
+/// auto-compacted at 367k with the ring reading 36 %. The compaction window is per SESSION
+/// (an experiment, `/autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, the
+/// `autoCompactWindow` setting) and can change after the first model call: before it, the
+/// same session answered `maxTokens: 1000000`, `autocompactSource: "model-default"`.
+pub fn get_context_usage_request(request_id: &str) -> Value {
+    control_request(request_id, json!({ "subtype": "get_context_usage", "detail": "summary" }))
+}
+
+/// What a `get_context_usage` answer says, reduced to what the context ring needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliContextUsage {
+    /// Tokens in the context now (`totalTokens`). Exact at a turn's end (it equals the last
+    /// call's prompt); an ESTIMATE mid-turn, where it lags the newest `message_start`, and
+    /// right after a compaction, where it counts the system prompt and tools that the
+    /// boundary's `post_tokens` leaves out (verified live: 56 925 vs `post_tokens` 30 417, the
+    /// next call then measuring 65 040).
+    pub total_tokens: u64,
+    /// The window Claude Code compacts against (`maxTokens`) — the ring's denominator.
+    pub max_tokens: u64,
+    /// Where auto-compaction fires (`autoCompactThreshold`); `None` when auto-compact is off
+    /// (`isAutoCompactEnabled: false`) or the CLI did not say.
+    pub auto_compact_threshold: Option<u64>,
+}
+
+/// Read a `get_context_usage` control_response (`response.response.{totalTokens, maxTokens,
+/// autoCompactThreshold, isAutoCompactEnabled}`). `None` when the answer lacks a usable
+/// window — the caller then keeps what it had rather than reading a zero as "empty".
+pub fn parse_context_usage(line: &Value) -> Option<CliContextUsage> {
+    let r = line.get("response")?.get("response")?;
+    let max_tokens = r.get("maxTokens").and_then(Value::as_u64).filter(|&m| m > 0)?;
+    let total_tokens = r.get("totalTokens").and_then(Value::as_u64)?;
+    let enabled = r.get("isAutoCompactEnabled").and_then(Value::as_bool).unwrap_or(true);
+    let auto_compact_threshold = r
+        .get("autoCompactThreshold")
+        .and_then(Value::as_u64)
+        .filter(|&t| enabled && t > 0);
+    Some(CliContextUsage { total_tokens, max_tokens, auto_compact_threshold })
+}
+
 /// `cancel_async_message` — drop a user message we already wrote to stdin from the
 /// binary's command QUEUE, by the `uuid` we stamped on it. Extension SDK:
 /// `cancelAsyncMessage(uuid) → {subtype:"cancel_async_message", message_uuid}`.
@@ -1557,6 +1605,38 @@ mod tests {
         }
         let probe = initialize_request("r3", &[]);
         assert_eq!(probe["request"], json!({ "subtype": "initialize" }));
+    }
+
+    /// `get_context_usage` asks for the cheap summary, and its answer is read as captured from
+    /// claude 2.1.335 (the fields the ring uses; the real line also carries categories, grid
+    /// rows, MCP tools… which are ignored).
+    #[test]
+    fn context_usage_wire_shapes() {
+        let req = get_context_usage_request("r7");
+        assert_eq!(req["request"], json!({ "subtype": "get_context_usage", "detail": "summary" }));
+        assert_eq!(req["request_id"], json!("r7"));
+
+        let captured = json!({"type":"control_response","response":{"subtype":"success","request_id":"r3","response":{
+            "totalTokens":29461,"maxTokens":400000,"rawMaxTokens":400000,"autocompactSource":"experiment",
+            "autoWindow":400000,"percentage":7,"model":"claude-fable-5-2","autoCompactThreshold":367000,
+            "isAutoCompactEnabled":true,"categories":[],"gridRows":[]}}});
+        assert_eq!(
+            parse_context_usage(&captured),
+            Some(CliContextUsage { total_tokens: 29461, max_tokens: 400000, auto_compact_threshold: Some(367000) })
+        );
+
+        // Auto-compact off: the threshold is not one.
+        let off = json!({"response":{"response":{"totalTokens":10,"maxTokens":200000,"autoCompactThreshold":167000,"isAutoCompactEnabled":false}}});
+        assert_eq!(parse_context_usage(&off).unwrap().auto_compact_threshold, None);
+        // No usable window → no reading (never a 0-token "empty" one).
+        for bad in [
+            json!({"response":{"response":{"totalTokens":10,"maxTokens":0}}}),
+            json!({"response":{"response":{"totalTokens":10}}}),
+            json!({"response":{"response":{"maxTokens":200000}}}),
+            json!({"response":{"subtype":"error","error":"get_context_usage is not supported in this context"}}),
+        ] {
+            assert_eq!(parse_context_usage(&bad), None, "{bad}");
+        }
     }
 
     /// The wire shapes of the MCP hosting handshake: `initialize` carries

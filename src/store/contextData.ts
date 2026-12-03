@@ -42,17 +42,28 @@ export interface ContextData {
  * So during a conversation's first turn — and after a reload, until the next turn ends
  * — there is a real token count but no honest percentage. Both flags say so explicitly
  * rather than letting a "—"/0 placeholder pass for a measurement.
+ *
+ * For Claude the window is the one Claude Code COMPACTS against (its `get_context_usage`,
+ * asked by the core after each turn and each compaction), not the model's: a Fable 5.2
+ * session compacting at 367k of a 400k window read 36 % of the model's 1M when it got
+ * compacted. `autoCompactAt` is that threshold, shown where the window is.
  */
-export function contextFill(tokens: number | null, window: number | null): Ctx {
+export function contextFill(tokens: number | null, window: number | null, autoCompactAt: number | null = null): Ctx {
   const usedKnown = tokens != null;
   const windowKnown = usedKnown && window != null && window > 0;
-  return {
+  const ctx: Ctx = {
     pct: windowKnown ? Math.min(100, Math.round((tokens / window) * 100)) : 0,
     used: usedKnown ? fmtTokens(tokens) : "—",
     max: windowKnown ? fmtTokens(window) : "—",
     usedKnown,
     windowKnown,
   };
+  // Claude Code's own threshold: where the conversation gets compacted, a little under the
+  // window (room for the summary). A threshold at or past the window marks nothing.
+  if (windowKnown && autoCompactAt != null && autoCompactAt > 0 && autoCompactAt < window) {
+    ctx.autoCompact = { at: fmtTokens(autoCompactAt), pct: Math.round((autoCompactAt / window) * 100) };
+  }
+  return ctx;
 }
 
 /**
@@ -62,7 +73,11 @@ export function contextFill(tokens: number | null, window: number | null): Ctx {
  */
 export function useContextData(convId: string): ContextData {
   const state = useSessionState(convId);
-  const ctx = contextFill(state?.context_tokens ?? null, state?.context_window ?? null);
+  const ctx = contextFill(
+    state?.context_tokens ?? null,
+    state?.context_window ?? null,
+    state?.auto_compact_threshold ?? null,
+  );
   const ready = ctx.windowKnown;
   // Percentage of plan usage is NOT in the stream — only what `rate_limit_event`
   // carries (coarse status + reset time).
