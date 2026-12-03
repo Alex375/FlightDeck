@@ -4770,6 +4770,29 @@ pub async fn set_output_style(style: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Claude Code's auto-compact window as `~/.claude/settings.json` sets it (top-level size,
+/// per-model sizes from `/autocompact`, and the environment variable that outranks both). A
+/// broken settings.json errors rather than silently reading as "auto". The window a RUNNING
+/// session really uses travels on `SessionStatePayload.context_window` (`get_context_usage`).
+#[tauri::command]
+#[specta::specta]
+pub async fn get_auto_compact_window() -> Result<crate::extensions::AutoCompactWindowSettings, String> {
+    tokio::task::spawn_blocking(crate::extensions::read_auto_compact_window)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Set Claude Code's auto-compact window for every model (`null` = auto, Anthropic's own size),
+/// clearing the per-model sizes `/autocompact` saved. Reaches conversations started afterwards:
+/// a running session keeps the window it started with. Blocking file IO runs off the runtime.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_auto_compact_window(window: Option<u32>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crate::extensions::set_auto_compact_window(window))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Everything a single plugin provides (skills / sub-agents / MCP servers) for the
 /// per-plugin explorer — scanned regardless of the plugin's enabled state so a
 /// disabled plugin stays browsable. `repo_path` selects the install relevant to the
