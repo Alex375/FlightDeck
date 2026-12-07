@@ -240,6 +240,10 @@ Encapsulation stricte (cf. « Patterns ») : un module = un service, swappable s
 - **Bindings IPC** : ⚠️ toujours regénérer + committer avant PR (`cargo test --lib export_bindings_regenerates_ts_client`).
 - **Reply modal Flight Deck** (`FlightDeckReplyModal`) : `ConversationPane` réutilisé sans `SidePanel`, gated sur la vue flightdeck. `FileMentionProvider.inert` (chemins = texte), `disableMessageControls` (pas de rewind/fork). ⚠️ Scrim ferme sur clic du scrim seul ; le panneau NE `stopPropagation` PAS (sinon liens `<a>` morts).
 - **Échap : garde plein écran** : `preventDefault(Échap)` en phase **CAPTURE** `window` (sauf Monaco/xterm) = seule autorité empêchant macOS de sortir du plein écran natif. ⚠️ Phase BUBBLE insuffisante en WKWebView ; à reconfirmer sur build. Popovers drill-in font `stopPropagation` → « une touche = une couche ».
+- **Layouts du fil** : réglage display `threadLayout` (classic défaut / soft / instrument) + `smoothStreaming` (ON). Classic = stylesheet de base INCHANGÉ ; soft/instrument vivent dans `ui/conductor-layouts.css` (`data-layout` sur `.cv-thread`). Cartes sous-agent/workflow : `DossierCard` en soft/instrument, anciennes cartes en classic.
+- ⚠️ **Suivi du bas** (`useStickToBottom`) : viser la fin de MISE EN PAGE, jamais `scrollHeight` (un transform de montée le gonfle → le fil redescend) ; seul un geste user (wheel/touch/pointer/key <600 ms) décroche ; `overflow-anchor:none` sur `.cv-thread`. Le slack (`.cv-slack`, au-dessus de la ligne d'activité) doit être rendu AVANT le repli final (hold plus court que `LIVE_HOLD_MS`).
+- ⚠️ `useHeldTrue` tient « en cours » 900 ms (une demande d'autorisation ne replie PAS les actions live). `smoothReveal` = texte du tour EN COURS seulement ; l'historique monté plus tard s'affiche d'un coup.
+- ⚠️ `globalKeyframes.test.ts` : deux `@keyframes` de même nom dans les CSS globaux font échouer la suite. Le mock (`?demo`) ne reproduit ni WebKit ni le vrai flux : ne jamais conclure sur scroll/fluidité depuis lui seul (mémoire `thread-follow-scroll-traps`).
 
 ## Commandes dev
 
@@ -552,7 +556,7 @@ Serveurs MCP hébergés : `flightdeck` in-process + voice bridge HTTP (gatés pa
 Les 3 branches V2 (mobile-remote-access → voice-agent → wake-word) sont MERGÉES dans dev. Fixes vocaux en cours (worktree ground-control-fixes). Release **alpha 2.0** visée « très bientôt », incluant le serveur distant + Remote multi-cibles.
 
 ## Blockers release (rappel)
-getUserMedia en WKWebView (agent vocal), wake word sur voix réelle FR, durcissement PWA. Housekeeping : contexte repo tosse-code ~99.9k/100k → élaguer avant tout sync_claude_md.
+getUserMedia en WKWebView (agent vocal), wake word sur voix réelle FR, durcissement PWA.
 ---
 **Project: Remote Control — accès distant mobile**
 Piloter Flight Deck depuis le téléphone. Produit nommé **Tarmac** (le repo garde son nom technique `flightdeck-remote`). **Topologie** : PWA téléphone ⇄ relais (Railway, repo `clousty8/flightdeck-remote`, privé — UN seul service Railway sert la PWA en statique ET route les WS `/mac` + `/phone`) ⇄ nœuds `/mac` (client WS **sortant**). Un relais, N nœuds routés par `macId`, PWA multi-nœuds. Deux sortes de nœud : l'app Flight Deck sur un Mac (`tosse-code/src-tauri/src/appmcp/relay.rs` — tout outil s'exécute dans le front de l'app, qui doit donc tourner) et le daemon serveur `flightdeckd` (`tosse-code/flightdeckd/src/relay.rs`, projet Flight Deck Server — le téléphone l'atteint directement, Mac éteint compris).
@@ -584,4 +588,4 @@ Serveurs MCP hébergés : `flightdeck` in-process + voice bridge HTTP (gatés pa
 Les 3 branches V2 (mobile-remote-access → voice-agent → wake-word) sont MERGÉES dans dev. Fixes vocaux en cours (worktree ground-control-fixes). Release **alpha 2.0** visée « très bientôt », incluant le serveur distant + Remote multi-cibles.
 
 ## Blockers release (rappel)
-getUserMedia en WKWebView (agent vocal), wake word sur voix réelle FR, durcissement PWA. Housekeeping : contexte repo tosse-code ~99.9k/100k → élaguer avant tout sync_claude_md.
+getUserMedia en WKWebView (agent vocal), wake word sur voix réelle FR, durcissement PWA.
