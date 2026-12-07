@@ -214,6 +214,22 @@ export interface AgentWake {
   cuts: Record<string, number>;
 }
 
+/** One permission wait of a tool call: request arrived → answered (`null` while pending). */
+export interface PermissionWait {
+  from: number;
+  to: number | null;
+}
+
+/** A MAIN-thread tool call as the turn trace reads it — see {@link SessionEntry.mainToolCalls}. */
+export interface MainToolCall {
+  /** When it reached us: its start (`toolStartedAt`) for a call seen live, its arrival for one
+   *  that reached us replayed while a turn ran. */
+  at: number;
+  /** Its span is known: seen live, and its result (if any) froze a duration. False when it — or
+   *  its result — reached us replayed (a remote link dropped meanwhile): when it ran is unknown. */
+  timed: boolean;
+}
+
 /** Everything we hold for one live session. */
 export interface SessionEntry {
   session: string;
@@ -360,9 +376,12 @@ export interface SessionEntry {
    */
   thinkingDurations: Record<string, number>;
   /**
-   * Wall-clock start of each tool call in flight, keyed by tool_use_id. Stamped when the
-   * tool_use block appears (`assistant_message`), consumed when its `tool_result` lands.
-   * Drives the LIVE counter on a running tool row. Front-only.
+   * Wall-clock start of each tool call seen live, keyed by tool_use_id. Stamped when the
+   * tool_use block appears (`assistant_message`); its `tool_result` freezes the duration from
+   * it. Drives the LIVE counter on a running tool row, and — kept once the call finished —
+   * places the step on its run's time axis (the Instrument layout's step bars). A stream stop
+   * (`clearState`) drops only the starts of calls still in flight: no result will come for
+   * them, while a finished call's start stays history. Front-only.
    */
   toolStartedAt: Record<string, number>;
   /**
@@ -371,6 +390,24 @@ export interface SessionEntry {
    * mid-session. Absent on tools hydrated from disk → no duration shown there.
    */
   toolDurations: Record<string, number>;
+  /**
+   * When each tool call waited on the user's permission, keyed by tool_use_id: from the request
+   * arriving to its answer (`to` null while it still waits). Front-measured, never wiped
+   * mid-session — the Instrument layout draws it inside the step's bar and in the turn's trace.
+   */
+  permissionWaits: Record<string, PermissionWait>;
+  /**
+   * The MAIN thread's tool calls (`parent_tool_use_id` null), keyed by tool_use_id: what the
+   * Instrument layout's turn trace counts as the turn's tool time. A sub-agent's calls are not
+   * the turn's: a foreground one's already sit inside its `Agent` call, a background one's run
+   * beside the turn while it thinks or writes. Recorded for each call seen live, and for each
+   * one that reaches us replayed while a turn runs (a remote link dropped) — untimed, so the
+   * trace draws nothing rather than count its time as the model's. Never for a call a restored
+   * transcript brings, even mid-run: a past turn's, of no measured run (see `Hydration` in
+   * conversationStore.ts). Never wiped mid-session (a stream stop keeps it: the finished runs'
+   * footers still draw from it). Front-only.
+   */
+  mainToolCalls: Record<string, MainToolCall>;
   /**
    * What `state.session_usage` (the session's cumulative, all-agent spend) is worth right now —
    * see {@link SessionUsageSource}. Set by `applySessionUsageSeed` (disk) and `applyState`

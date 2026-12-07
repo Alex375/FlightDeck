@@ -782,7 +782,9 @@ describe("conversationsStore — persisted reminder", () => {
     await loadConversationHistory(id);
 
     expect(commands.loadSessionHistory).toHaveBeenCalledWith("sess-disk");
-    expect(applyItem).toHaveBeenCalled();
+    // As a restored transcript, not a stream replay: its calls are never taken for a running
+    // turn's (see `Hydration`).
+    expect(applyItem).toHaveBeenCalledWith(id, expect.anything(), "history");
     ensureSession.mockRestore();
     applyItem.mockRestore();
     applyContextFill.mockRestore();

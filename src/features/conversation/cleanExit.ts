@@ -20,7 +20,7 @@ import { motionAllowed } from "../../ui/motion";
 
 /** How long an item stays mounted while flying out. Mirrors `--cv-exit-dur` in
  *  conductor-conversation.css — keep the two in step. */
-export const EXIT_MS = 180;
+export const EXIT_MS = 240;
 /** Delay between two items of the SAME batch, so a group leaving at once reads item by item
  *  instead of evaporating together. */
 export const EXIT_STAGGER_MS = 35;

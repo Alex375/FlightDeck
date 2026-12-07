@@ -35,8 +35,10 @@ import type {
 import type {
   AgentWake,
   ErrorItem,
+  MainToolCall,
   NoticeItem,
   NormalizedBlock,
+  PermissionWait,
   RoundMarker,
   SessionEntry,
   SessionUsageSource,
@@ -64,6 +66,65 @@ import {
   runTask,
   type RunFooter,
 } from "../agent/runClock";
+
+/** Start timing a tool call's wait on the user's permission. A re-sent request keeps the first
+ *  stamp; a wait already closed is REOPENED from that same first stamp — the call is waiting on
+ *  the user again: re-asked after the CLI withdrew the prompt (a mode flip mid-check), or
+ *  re-delivered by a remote attach after a stream stop closed the wait while the server process
+ *  kept asking. One span per call, so the time in between counts as waited. Same map back when
+ *  nothing changes. Pure. */
+export function openWait(
+  waits: Record<string, PermissionWait>,
+  toolUseId: string,
+  now: number,
+): Record<string, PermissionWait> {
+  if (!toolUseId) return waits;
+  const w = waits[toolUseId];
+  if (w && w.to == null) return waits;
+  return { ...waits, [toolUseId]: { from: w ? w.from : now, to: null } };
+}
+
+/** Stop a tool call's permission wait (answered). Same map back when it was not waiting. Pure. */
+export function closeWait(
+  waits: Record<string, PermissionWait>,
+  toolUseId: string,
+  now: number,
+): Record<string, PermissionWait> {
+  const w = waits[toolUseId];
+  if (!w || w.to != null) return waits;
+  return { ...waits, [toolUseId]: { from: w.from, to: Math.max(w.from, now) } };
+}
+
+/** The starts of the tool calls that finished (a frozen duration): what a stream stop keeps of
+ *  `toolStartedAt` — the step bars and the turn trace place those calls with them — while the
+ *  starts of calls still in flight go (no result will come). Same map back when nothing goes.
+ *  Pure. */
+export function finishedToolStarts(
+  starts: Record<string, number>,
+  durations: Record<string, number>,
+): Record<string, number> {
+  let out: Record<string, number> | null = null;
+  for (const id of Object.keys(starts)) {
+    if (durations[id] != null) continue;
+    out ??= { ...starts };
+    delete out[id];
+  }
+  return out ?? starts;
+}
+
+/** Stop every wait still open (the turn ended / the process went away with them). Pure. */
+export function closeOpenWaits(
+  waits: Record<string, PermissionWait>,
+  now: number,
+): Record<string, PermissionWait> {
+  let out: Record<string, PermissionWait> | null = null;
+  for (const [id, w] of Object.entries(waits)) {
+    if (w.to != null) continue;
+    out ??= { ...waits };
+    out[id] = { from: w.from, to: Math.max(w.from, now) };
+  }
+  return out ?? waits;
+}
 
 const connectingState: SessionStatePayload = {
   busy: false,
@@ -190,6 +251,8 @@ function emptyEntry(session: string): SessionEntry {
     thinkingDurations: {},
     toolStartedAt: {},
     toolDurations: {},
+    permissionWaits: {},
+    mainToolCalls: {},
     sessionUsageSource: null,
   };
 }
@@ -405,6 +468,8 @@ function applyRetraction(
     toolResults,
     toolStartedAt: without(entry.toolStartedAt),
     toolDurations: without(entry.toolDurations),
+    permissionWaits: without(entry.permissionWaits),
+    mainToolCalls: without(entry.mainToolCalls),
     bgAgentIds: entry.bgAgentIds.filter((id) => !toolIds.has(id)),
     subThreads: Object.fromEntries(
       Object.entries(entry.subThreads).map(([parent, ids]) => [parent, ids.filter((id) => !emptied.has(id))]),
@@ -508,6 +573,20 @@ function clearQueuedBadges(entry: SessionEntry): SessionEntry {
   return { ...entry, turns };
 }
 
+/**
+ * How items reach the reducer (the `hydrating` argument of {@link ConversationState.applyItem}):
+ *  - `false`: live, as it happens;
+ *  - `true`: a remote stream's REPLAY (`payload.replay`): what a dropped link missed (the turn
+ *    in flight's own events among them), or the daemon's whole ring on an attach;
+ *  - `"history"`: a restored transcript (`loadConversationHistory` / `reloadConversationHistory`,
+ *    {@link ConversationState.mergeHistory}): past turns, read back from disk.
+ * Both hydrating forms suppress the wall-clock stamps (tool start / freeze, thinking start /
+ * freeze): they measure nothing. They differ on what the turn trace may record (see
+ * `SessionEntry.mainToolCalls`): a replay while a turn runs can bring that turn's own calls, a
+ * restored transcript brings turns no measured run holds — even when it lands mid-run.
+ */
+export type Hydration = boolean | "history";
+
 interface ConversationState {
   sessions: Record<string, SessionEntry>;
   ensureSession: (session: string) => void;
@@ -549,13 +628,12 @@ interface ConversationState {
    *  `thinkingMs` on leave; a no-op (same entry ref → no re-render) between transitions. Driven by
    *  a single global ticker so it accrues even for conversations not currently rendered. */
   accrueThinking: (session: string, isGeneric: boolean, now: number) => void;
-  /** Apply one normalized item. `hydrating` marks a call that REPLAYS on-disk
-   *  history (the `loadConversationHistory`/`reloadConversationHistory` loops) as
-   *  opposed to a live stream event: it suppresses the wall-clock timing stamps
-   *  (tool start / freeze, thinking freeze), which measure real elapsed time and
-   *  would otherwise record a bogus ~0ms for every replayed tool. Live calls omit
-   *  it (default false). */
-  applyItem: (session: string, item: ConversationItem, hydrating?: boolean) => void;
+  /** Apply one normalized item. `hydrating` (see {@link Hydration}) marks an item that is NOT a
+   *  live stream event — a remote stream's replay (`true`) or a restored transcript
+   *  (`"history"`): it suppresses the wall-clock timing stamps (tool start / freeze, thinking
+   *  freeze), which measure real elapsed time and would otherwise record a bogus ~0ms for every
+   *  replayed tool. Live calls omit it (default false). */
+  applyItem: (session: string, item: ConversationItem, hydrating?: Hydration) => void;
   /** Apply a whole replayed history in ONE store commit — the same reducer as {@link applyItem},
    *  folded over the items. ⚠️ One `set` per item made every subscriber re-derive once per item
    *  (the side panel's stats and links walk the whole thread each time): opening a long
@@ -563,7 +641,7 @@ interface ConversationState {
   applyItems: (
     session: string,
     items: ConversationItem[],
-    hydrating?: boolean,
+    hydrating?: Hydration,
     replayTurnSeen?: boolean,
   ) => void;
   /** Append streamed text to a message's live buffer. `hydrating` (a remote reattach replay)
@@ -715,7 +793,7 @@ export const useConversationStore = create<ConversationState>((set) => {
   function reduceItem(
     entry: SessionEntry,
     item: ConversationItem,
-    hydrating: boolean,
+    hydrating: Hydration,
     replayTurnSeen?: boolean,
   ): SessionEntry {
     switch (item.kind) {
@@ -896,12 +974,33 @@ export const useConversationStore = create<ConversationState>((set) => {
           toolStartedAt = { ...toolStartedAt };
           for (const b of toolUses) if (toolStartedAt[b.id] == null) toolStartedAt[b.id] = t;
         }
+        // The MAIN thread's calls, for the turn trace (see `SessionEntry.mainToolCalls`): each one
+        // seen live, timed from its start; and each one REPLAYED while a turn runs — a remote link
+        // dropped mid-turn and the replay brings what it missed — recorded untimed, so that turn's
+        // trace draws nothing instead of counting the call's time as the model's. A replay with no
+        // turn running records nothing, and neither does a restored transcript (`"history"`), even
+        // one merged in mid-run (a read that failed earlier, retried; a send that beat the read):
+        // its calls are past turns that belong to no measured run — stamped "now", they would land
+        // inside the running turn's window and wipe its trace.
+        let mainToolCalls = base.mainToolCalls;
+        const traced = !hydrating ? "timed" : hydrating === true && base.runClock.busy ? "untimed" : null;
+        if (item.parent_tool_use_id === null && toolUses.length > 0 && traced) {
+          const t = Date.now();
+          mainToolCalls = { ...mainToolCalls };
+          for (const b of toolUses) {
+            if (mainToolCalls[b.id] != null) continue;
+            const call: MainToolCall =
+              traced === "untimed" ? { at: t, timed: false } : { at: toolStartedAt[b.id] ?? t, timed: true };
+            mainToolCalls[b.id] = call;
+          }
+        }
         let next = {
           ...base,
           turns: { ...base.turns, [item.id]: turn },
           thinkingStartedAt,
           thinkingDurations,
           toolStartedAt,
+          mainToolCalls,
         };
         // Record any detached sub-agent (`Agent` with run_in_background) launched in
         // this message, so the pinned AgentBar can list it WITHOUT re-scanning every
@@ -954,10 +1053,19 @@ export const useConversationStore = create<ConversationState>((set) => {
         if (!hydrating && startedAt != null && toolDurations[item.tool_use_id] == null) {
           toolDurations = { ...toolDurations, [item.tool_use_id]: Date.now() - startedAt };
         }
+        // A main-thread call seen live whose result froze no duration — it reached us replayed
+        // (a remote link dropped while it ran), or after a stream stop dropped its start: when
+        // it ended is unknown, so the turn trace must not draw it as an instant call.
+        let mainToolCalls = entry.mainToolCalls;
+        const call = mainToolCalls[item.tool_use_id];
+        if (call?.timed && toolDurations[item.tool_use_id] == null) {
+          mainToolCalls = { ...mainToolCalls, [item.tool_use_id]: { at: call.at, timed: false } };
+        }
         const next: SessionEntry = {
           ...entry,
           toolResults: { ...entry.toolResults, [item.tool_use_id]: result },
           toolDurations,
+          mainToolCalls,
         };
         // Robustness: a DETACHED sub-agent whose live `Agent` block arrived WITHOUT
         // `run_in_background` (a transient wire drop) would otherwise render inline as a
@@ -1018,6 +1126,8 @@ export const useConversationStore = create<ConversationState>((set) => {
             : runResult(entry.runClock, id, Date.now(), item.duration_api_ms),
           openBubble: {},
           pendingPermissions: [],
+          // A request cleared by the turn ending (never answered on our side) stops waiting here.
+          permissionWaits: closeOpenWaits(entry.permissionWaits, Date.now()),
           // Re-anchor the replay insert point to the (new) end of the timeline at
           // this turn boundary, so the NEXT remote turn's echo splices right after
           // this turn — never inside the response that just finished. (+1 = the
@@ -1109,7 +1219,7 @@ export const useConversationStore = create<ConversationState>((set) => {
   function reduceMerging(
     entry: SessionEntry,
     item: ConversationItem,
-    hydrating: boolean,
+    hydrating: Hydration,
     replayTurnSeen?: boolean,
   ): SessionEntry {
     const merge = entry.replayMerge;
@@ -1133,10 +1243,10 @@ export const useConversationStore = create<ConversationState>((set) => {
   }
 
   /** What a footer (or a stream-ending notice) placed at `at` inside the shown history did to the
-   *  turns AFTER it — finalized them, closed the open bubble, dropped the pending prompts — is
-   *  undone: it closes the turn it ends, not the newer ones, among them the message the server may
-   *  still be writing (whose live text would otherwise be dropped). Sub-agent turns follow the root
-   *  turn that launched them. */
+   *  turns AFTER it — finalized them, closed the open bubble, dropped the pending prompts and
+   *  closed their waits — is undone: it closes the turn it ends, not the newer ones, among them the
+   *  message the server may still be writing (whose live text would otherwise be dropped). Sub-agent
+   *  turns follow the root turn that launched them. */
   function keepLaterTurnsOpen(before: SessionEntry, placed: SessionEntry, at: number): SessionEntry {
     const later = new Set<string>();
     for (const e of before.timeline.slice(at)) if (e.kind === "turn") later.add(e.id);
@@ -1151,7 +1261,15 @@ export const useConversationStore = create<ConversationState>((set) => {
     const openBubble = Object.values(before.openBubble).some((id) => id !== undefined && later.has(id))
       ? before.openBubble
       : placed.openBubble;
-    return { ...placed, turns, openBubble, pendingPermissions: before.pendingPermissions };
+    // The prompts put back still wait on the user: so do their waits (the footer closed them).
+    let permissionWaits = placed.permissionWaits;
+    for (const p of before.pendingPermissions) {
+      const w = before.permissionWaits[p.tool_use_id];
+      if (!w || permissionWaits[p.tool_use_id] === w) continue;
+      if (permissionWaits === placed.permissionWaits) permissionWaits = { ...permissionWaits };
+      permissionWaits[p.tool_use_id] = w;
+    }
+    return { ...placed, turns, openBubble, pendingPermissions: before.pendingPermissions, permissionWaits };
   }
 
   return {
@@ -1304,7 +1422,12 @@ export const useConversationStore = create<ConversationState>((set) => {
           compactingSince: null,
           thinkingSince: null, // seal the open spinner spell (kept thinkingMs = per-discussion total)
           thinkingStartedAt: null,
-          toolStartedAt: {},
+          // The calls still in flight go with the process (no result will come); a finished
+          // call's start stays — the past runs' step bars and turn traces still draw from it.
+          toolStartedAt: finishedToolStarts(entry.toolStartedAt, entry.toolDurations),
+          // Nothing waits on our side any more. A request the server process outlives keeps its
+          // card, and its wait reopens when an attach re-delivers it (see `enqueuePermission`).
+          permissionWaits: closeOpenWaits(entry.permissionWaits, Date.now()),
         }),
       ),
 
@@ -1419,21 +1542,30 @@ export const useConversationStore = create<ConversationState>((set) => {
       }),
 
     enqueuePermission: (session, request) =>
-      withEntry(session, (entry) =>
-        entry.pendingPermissions.some((p) => p.request_id === request.request_id)
-          ? entry
-          : { ...entry, pendingPermissions: [...entry.pendingPermissions, request] },
-      ),
+      withEntry(session, (entry) => {
+        const permissionWaits = openWait(entry.permissionWaits, request.tool_use_id, Date.now());
+        // Already queued (delivery is at-least-once): one card. But a request re-delivered while
+        // still pending — a remote attach re-sending what its server still asks, after a stream
+        // stop closed the wait — is waiting again: its wait reopens.
+        if (entry.pendingPermissions.some((p) => p.request_id === request.request_id)) {
+          return permissionWaits === entry.permissionWaits ? entry : { ...entry, permissionWaits };
+        }
+        return { ...entry, pendingPermissions: [...entry.pendingPermissions, request], permissionWaits };
+      }),
 
     removePermission: (session, requestId) =>
       withEntry(session, (entry) => {
         if (!entry.pendingPermissions.some((p) => p.request_id === requestId))
           return entry;
+        const answered = entry.pendingPermissions.find((p) => p.request_id === requestId);
         return {
           ...entry,
           pendingPermissions: entry.pendingPermissions.filter(
             (p) => p.request_id !== requestId,
           ),
+          permissionWaits: answered
+            ? closeWait(entry.permissionWaits, answered.tool_use_id, Date.now())
+            : entry.permissionWaits,
         };
       }),
 
@@ -1521,7 +1653,7 @@ export const useConversationStore = create<ConversationState>((set) => {
         // The whole history from its start: what the timeline already shows is matched, what it
         // does not is placed where it falls — before everything shown, for the older turns.
         let acc: SessionEntry = { ...entry, replayMerge: { at: 0 } };
-        for (const item of items) acc = reduceMerging(acc, item, true);
+        for (const item of items) acc = reduceMerging(acc, item, "history");
         const at = (line: TimelineEntry | undefined, fallback: number) => {
           const i = line ? acc.timeline.indexOf(line) : -1;
           return i >= 0 ? i : fallback;
@@ -1579,7 +1711,7 @@ export const useCompactingSince = (session: string): number | null =>
 export const useThinkingDuration = (session: string, text: string): number | null =>
   useConversationStore((s) => s.sessions[session]?.thinkingDurations[text] ?? null);
 
-/** Wall-clock start of a tool call in flight (by tool_use_id), or `null`. Drives the live
+/** Wall-clock start of a tool call seen live (by tool_use_id), or `null`. Drives the live
  *  counter on a running tool row. See {@link SessionEntry.toolStartedAt}. */
 export const useToolStartedAt = (session: string, toolUseId: string): number | null =>
   useConversationStore((s) => s.sessions[session]?.toolStartedAt[toolUseId] ?? null);
@@ -1829,6 +1961,10 @@ export const usePendingPermissions = (
   useConversationStore(
     useShallow((s) => s.sessions[session]?.pendingPermissions ?? EMPTY_PERMS),
   );
+
+/** The permission wait of ONE tool call (`undefined` when it never waited). */
+export const usePermissionWait = (session: string, toolUseId: string): PermissionWait | undefined =>
+  useConversationStore((s) => s.sessions[session]?.permissionWaits[toolUseId]);
 
 /** Subscribe to the pending permission for ONE tool_use, or undefined. Unlike
  *  {@link usePendingPermissions} this does not observe the whole array: add/remove preserve the

@@ -6,8 +6,11 @@
    be cut off mid-flight. Kept short on purpose — at a sustained live cadence a longer
    animation overlaps the next one and the thread turns to syrup. */
 :root {
-  --cv-exit-dur: 180ms;
-  --cv-land-dur: 420ms;
+  --cv-exit-dur: 240ms;
+  /* One curve for the leaving and the arriving half, so their heights keep summing to a
+     constant (see .cv-motion[data-motion="enter"]); a soft ease-in-out reads as one glide. */
+  --cv-exit-ease: cubic-bezier(.4, 0, .2, 1);
+  --cv-land-dur: 480ms;
   /* Opening/closing a disclosure the user just clicked: snappier than the app's generic
      --transition-expand. Stay in step with COLLAPSE_MS in useCollapseAnim.ts (a touch
      higher there, so the unmount lands after the transition instead of clipping it). */
@@ -467,8 +470,10 @@
 .cv-linktext { color:var(--wf-accent); text-decoration:underline; text-underline-offset:2px; cursor:pointer; overflow-wrap:anywhere; }
 .cv-linktext:hover { text-decoration:none; }
 
-.cv-thread { flex:1; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior-y:contain; padding:22px 26px 0; }
-.cv-thread-inner { display:flex; flex-direction:column; gap:20px; margin:0 auto; max-width:var(--cv-max,840px); padding-bottom:24px; }
+/* overflow-anchor:none — the thread does its own anchoring (useStickToBottom); a browser's scroll
+   anchoring would shift the position under a pinned, rising bottom. */
+.cv-thread { flex:1; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior-y:contain; overflow-anchor:none; padding:22px 26px 0; }
+.cv-thread-inner { --cv-row-gap:20px; display:flex; flex-direction:column; gap:var(--cv-row-gap); margin:0 auto; max-width:var(--cv-max,840px); padding-bottom:24px; }
 .cv-day { display:flex; align-items:center; gap:12px; font-size:11px; color:var(--wf-tx-xlo); text-transform:lowercase; }
 .cv-day .wf-line { flex:1; height:1px; background:var(--wf-line); }
 
@@ -968,8 +973,8 @@ button.cv-handback-row:focus-visible .cv-handback-go,
 .cv-motion[data-motion="exit"] {
   grid-template-rows:0fr;
   transition:
-    grid-template-rows var(--cv-exit-dur) ease var(--cv-exit-delay, 0ms),
-    margin-bottom var(--cv-exit-dur) ease var(--cv-exit-delay, 0ms);
+    grid-template-rows var(--cv-exit-dur) var(--cv-exit-ease) var(--cv-exit-delay, 0ms),
+    margin-bottom var(--cv-exit-dur) var(--cv-exit-ease) var(--cv-exit-delay, 0ms);
 }
 /* The parent's flex `gap` survives a zero-height child, so without this the row's own space
    goes but its 13px separator stays — and pops out only when the node is finally dropped,
@@ -991,7 +996,7 @@ button.cv-handback-row:focus-visible .cv-handback-go,
   opacity:0;
   transform:translateY(-6px);
   transition:
-    transform var(--cv-exit-dur) ease var(--cv-exit-delay, 0ms),
+    transform var(--cv-exit-dur) var(--cv-exit-ease) var(--cv-exit-delay, 0ms),
     opacity calc(var(--cv-exit-dur) * .5) ease calc(var(--cv-exit-delay, 0ms) + var(--cv-exit-dur) * .5);
 }
 /* The arrival, inside an OPEN fold. An ANIMATION rather than a transition: the row is mounted
@@ -1005,7 +1010,7 @@ button.cv-handback-row:focus-visible .cv-handback-go,
    that is, from the eye's point of view, whole the entire time. Measured live: exit + enter
    heights sum to a constant across every frame. */
 .cv-motion[data-motion="enter"] {
-  animation:cv-motion-enter var(--cv-exit-dur) ease var(--cv-exit-delay, 0ms) both;
+  animation:cv-motion-enter var(--cv-exit-dur) var(--cv-exit-ease) var(--cv-exit-delay, 0ms) both;
 }
 @keyframes cv-motion-enter {
   from { grid-template-rows:0fr; margin-top:calc(-1 * var(--cv-exit-gap, 0px)); }
@@ -1513,14 +1518,28 @@ button.cv-handback-row:focus-visible .cv-handback-go,
   font-size:11px; color:var(--wf-tx-lo); font-variant-numeric:tabular-nums;
 }
 
-/* The live foreground shell command in the working indicator (register 1): a terminal
-   "$ command…" line, ellipsised to one row. */
-.cv-shellrun {
-  min-width:0; max-width:100%; display:inline-flex; align-items:baseline;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-  font-size:12px; color:var(--wf-tx);
+/* The working line's words (register 1): the action's name or the thinking word — a touch
+   larger and medium-weight, tight tracking. */
+.cv-act-label { font-size:12.5px; font-weight:500; letter-spacing:-0.006em; color:var(--wf-tx); }
+/* Thought (thinking, writing the reply) shimmers: a soft band of light sweeping left → right
+   across the words. An action's name stays still.
+   The loop is seamless: the texture is twice the text's width (W) and one loop moves it by
+   exactly that — 200 points of position = 2W, one period — so its last frame IS its first.
+   The band is 0.72W wide (stops 32–68 % of 2W) and the loop starts and ends with it off the
+   text (centred at -0.5W, then 1.5W), so the eased sweep restarts on an all-dim frame.
+   Its keyframes carry their OWN name: keyframe names are global, and the Soft step shimmer
+   (conductor-layouts.css) loads later — a shared name would make one replace the other. */
+.cv-act-shimmer {
+  background:linear-gradient(100deg, var(--wf-tx-lo) 0%, var(--wf-tx-lo) 32%, var(--wf-tx-hi) 50%, var(--wf-tx-lo) 68%, var(--wf-tx-lo) 100%);
+  background-size:200% 100%;
+  -webkit-background-clip:text; background-clip:text;
+  -webkit-text-fill-color:transparent; color:transparent;
+  animation:cv-act-shimmer 2.4s cubic-bezier(.4,0,.6,1) infinite;
 }
-.cv-shellrun-p { color:var(--wf-tx-xlo); margin-right:6px; flex:0 0 auto; }
+@keyframes cv-act-shimmer { from { background-position:150% 0; } to { background-position:-50% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .cv-act-shimmer { animation:none; background:none; -webkit-text-fill-color:currentColor; color:inherit; }
+}
 
 /* The captured output of a background command, in its popover — terminal-flavoured. */
 .cv-bashout {

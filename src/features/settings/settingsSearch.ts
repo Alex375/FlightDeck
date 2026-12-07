@@ -110,6 +110,8 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { title: "Instructions for Claude", section: "claudeCode", sub: "instructions", group: "Instructions for Claude", keywords: "claude md instructions file memoire" },
 
   // ---- Display, continued: the conversation surfaces ----------------------
+  { title: "Smooth streaming", section: "display", sub: "thread", group: "Layout", keywords: "smooth fluid fluide animation streaming typewriter scroll glide saccade lag retard texte" },
+  { title: "Thread layout", section: "display", sub: "thread", group: "Layout", keywords: "layout mise en page disposition classic soft doux instrument rail timeline bubbles bulles avatar logo conversation thread" },
   { title: "Markdown rendering", section: "display", sub: "thread", group: "Markdown", keywords: "markdown mode warm classic minimal thread rendering conversation rendu" },
   { title: "Shown in the picker", section: "display", sub: "models", group: "The picker", keywords: "model list claude codex modele" },
   { title: "New conversations", section: "display", sub: "models", group: "New conversations", keywords: "default model effort defaut" },

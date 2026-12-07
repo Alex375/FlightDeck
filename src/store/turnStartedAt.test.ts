@@ -83,10 +83,11 @@ describe("turnStartedAt", () => {
     expect(startedAt(s)).toBe(2_000_000);
   });
 
-  it("clearState drops ALL three timing stamps (turn, thinking, tool)", () => {
+  it("clearState drops the in-flight timing stamps (turn, thinking, running tool)", () => {
     // Turning the stream off must not leak a stale start into the next spawn — a live
-    // counter would otherwise resume from an old timestamp. clearState resets all three:
-    // turnStartedAt, thinkingStartedAt and toolStartedAt.
+    // counter would otherwise resume from an old timestamp. clearState resets turnStartedAt,
+    // thinkingStartedAt and the toolStartedAt of every call still running (a FINISHED call
+    // keeps its start: the turn trace still draws it — see mainToolCalls.test.ts).
     const s = "tsa-clearstate";
     store().ensureSession(s);
     vi.setSystemTime(new Date(1_000_000));

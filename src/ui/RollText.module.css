@@ -1,6 +1,7 @@
 /* A light vertical "carousel" for a single line of text that changes in place (the live
    activity label: Thinking… / the current step / the playful words). The old line rolls up and
-   out while the new one rolls in from below. Classic, subtle: ~220ms, small fade. */
+   out while the new one rolls in from below — through a light blur, so the swap reads as motion
+   rather than a cut. ~260ms (kept in step with ROLL_MS in RollText.tsx). */
 
 .root {
   position: relative;
@@ -25,21 +26,21 @@
   left: 0;
   top: 0;
   width: 100%;
-  animation: rtOut 220ms cubic-bezier(0.33, 0, 0.2, 1) both;
+  animation: rtOut 260ms cubic-bezier(0.33, 0, 0.2, 1) both;
 }
 
 .in {
-  animation: rtIn 220ms cubic-bezier(0.33, 0, 0.2, 1) both;
+  animation: rtIn 260ms cubic-bezier(0.33, 0, 0.2, 1) both;
 }
 
 @keyframes rtIn {
-  from { transform: translateY(100%); opacity: 0; }
-  to   { transform: translateY(0);    opacity: 1; }
+  from { transform: translateY(90%); opacity: 0; filter: blur(2px); }
+  to   { transform: translateY(0);   opacity: 1; filter: blur(0); }
 }
 
 @keyframes rtOut {
-  from { transform: translateY(0);     opacity: 1; }
-  to   { transform: translateY(-100%); opacity: 0; }
+  from { transform: translateY(0);    opacity: 1; filter: blur(0); }
+  to   { transform: translateY(-90%); opacity: 0; filter: blur(2px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

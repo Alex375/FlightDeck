@@ -9,6 +9,14 @@ that section and uses it as the GitHub release description, which the app displa
 as-is. The install instructions block (after the `<!-- gh-only -->` marker) is added
 by `release.yml` and stays **only** on the GitHub page — it does not appear in the app.
 
+## v2.24.0
+
+- **Thread layouts**: pick how a conversation looks — Classic, Soft or Instrument. Settings → General → Display → Thread → Layout.
+- **Smooth streaming** (toggle): Claude's replies now reveal at an even pace instead of jumping in chunks, and the thread follows smoothly as it grows.
+- **Live activity line**: the step the agent is on (reading, editing, running a command…) is named above the composer and rolls as it changes.
+- **Instrument layout**: timing bars per step, a turn trace and a waterfall show where each turn spent its time, permission waits included.
+- **Sub-agent and workflow cards**: compact "dossier" cards, one square per workflow agent; failures stay visible after the run.
+
 ## v2.23.0
 
 - **Auto-compact window setting**: choose when Claude Code summarizes a long conversation — Auto (Anthropic's size, now near 400k on most 1M models), 200k, 400k, 600k or the full 1M. Settings → Claude Code → Behavior. Applies to conversations started afterwards.

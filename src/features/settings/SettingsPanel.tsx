@@ -21,7 +21,7 @@ import { usePermissionPrefs } from "../../store/permissions";
 import { useClaudeCliUpdate } from "../../store/claudeCliUpdate";
 import { cliAtLeast } from "../conversation/models";
 import { useSettingsUi, type SettingsSection } from "../../store/settingsUi";
-import { useDisplay, type MinimapHoverMode } from "../../store/display";
+import { useDisplay, type MinimapHoverMode, type ThreadLayout } from "../../store/display";
 import {
   BATTERY_FLOOR_MAX,
   BATTERY_FLOOR_MIN,
@@ -832,6 +832,26 @@ function IdePrefs() {
   );
 }
 
+/** The thread layouts (Display → Thread → "Layout"). Each only re-arranges what is already in
+ *  the thread — the Markdown keeps its own mode. See {@link ThreadLayout}. */
+const THREAD_LAYOUTS: Array<{ id: ThreadLayout; label: string; desc: string }> = [
+  {
+    id: "classic",
+    label: "Classic",
+    desc: "An avatar on every message, your messages as full-width bubbles.",
+  },
+  {
+    id: "soft",
+    label: "Soft",
+    desc: "Your messages as bubbles on the right, Claude without a frame — its mark signs each answer.",
+  },
+  {
+    id: "instrument",
+    label: "Instrument",
+    desc: "A time rail: each step a bar on its group's time axis, the turn's trace under the answer.",
+  },
+];
+
 /** The cards of Display → Thread, one per thing the user is looking at: how the thread
  *  reads, how to move around it, the side panel beside it, and artifact previews. Every
  *  toggle here is a GLOBAL default — e.g. "clean output" folds each round's work behind a
@@ -839,6 +859,8 @@ function IdePrefs() {
  *  above the Markdown card (`ConversationSection`), which is the same subject. The telemetry
  *  deck has no switch here: it is a panel widget, chosen in the panel's Customize view. */
 function ThreadPrefs() {
+  const threadLayout = useDisplay((s) => s.threadLayout);
+  const smoothStreaming = useDisplay((s) => s.smoothStreaming);
   const cleanOutput = useDisplay((s) => s.cleanOutput);
   const showTaskNotifications = useDisplay((s) => s.showTaskNotifications);
   const showBashTimeLeft = useDisplay((s) => s.showBashTimeLeft);
@@ -857,6 +879,36 @@ function ThreadPrefs() {
   const set = useDisplay((s) => s.set);
   return (
     <>
+      <SettingsGroup title="Layout" icon="chat">
+        <div className={styles.modeBlock}>
+          <div className={styles.ttitle}>Thread layout</div>
+          <OptionCardRail
+            options={THREAD_LAYOUTS}
+            selected={threadLayout}
+            onSelect={(id) => set({ threadLayout: id })}
+            ariaLabel="Thread layout"
+          />
+          <div className={styles.note}>
+            How the conversation is laid out around the answers — your messages, the folded work,
+            the steps, the turn's timing. The answers themselves follow the Markdown mode below.{" "}
+            <strong>Classic by default.</strong>
+          </div>
+        </div>
+        <ToggleRow
+          title="Smooth streaming"
+          hint={
+            <>
+              Claude Code sends its text in bursts. With this on, the thread writes what arrived at a
+              steady pace (a fraction of a second behind), glides to the bottom instead of jumping, and
+              fades in each step, message and card as it arrives. Off → everything shows the moment it
+              lands. <strong>On by default.</strong>
+            </>
+          }
+          checked={smoothStreaming}
+          onChange={(v) => set({ smoothStreaming: v })}
+          label="Smooth the live thread"
+        />
+      </SettingsGroup>
       <SettingsGroup title="Reading" icon="chat">
         <ToggleRow
           title="Conversation width"

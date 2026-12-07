@@ -17,6 +17,15 @@ const STORAGE_KEY = "tosse:display";
  *  A single GLOBAL setting (not per-conversation): one look across the whole app. */
 export type MarkdownMode = "classic" | "warm" | "minimal";
 
+/** How the conversation thread is laid out around the Markdown (which keeps its own mode).
+ *  - `classic`   : the historical look — avatars on every message, full-width bubbles.
+ *  - `soft`      : chat-like — your messages as right-aligned bubbles (mid-turn ones too),
+ *                  no avatars, the Claude mark signing each answer next to its duration.
+ *  - `instrument`: a time rail — every element a measure of the turn: step bars on their
+ *                  group's time axis, the folded work as a step count, the turn's trace.
+ *  A single GLOBAL setting. See `ui/conductor-layouts.css`. */
+export type ThreadLayout = "classic" | "soft" | "instrument";
+
 /** What the message minimap shows when a bar is hovered.
  *  - `summary`: one line — the summary saved for that message when it was sent, or a
  *    truncation for the messages that were never summarized (short ones and slash
@@ -48,6 +57,15 @@ export interface DisplayPrefs {
   /** The Markdown rendering look, applied globally to every surface that renders
    *  Markdown. See {@link MarkdownMode}. Set from Settings → Conversation. */
   markdownMode: MarkdownMode;
+
+  /** The conversation thread's layout. See {@link ThreadLayout}. Set from Settings →
+   *  Display → Thread. */
+  threadLayout: ThreadLayout;
+
+  /** Smooth the live thread: reveal streamed text at a steady pace (a short lag rather than
+   *  bursts), glide to the bottom instead of jumping, fade in what arrives. Off → every update
+   *  shows the moment it lands, as before. Set from Settings → Display → Thread. */
+  smoothStreaming: boolean;
 
   /** How much the WHOLE interface is scaled — conversation, Flight Deck, editor, terminal,
    *  popovers, everything — as a factor on the {@link ZOOM_STEPS} ladder (1 = 100 %, the
@@ -413,6 +431,9 @@ export interface DisplayPrefs {
 const DEFAULTS: DisplayPrefs = {
   cleanOutput: false,
   markdownMode: "warm",
+  // Classic stays the default: the new layouts are opt-in (Settings → Display → Thread).
+  threadLayout: "classic",
+  smoothStreaming: true,
   uiZoom: DEFAULT_ZOOM,
   conversationWidth: DEFAULT_READING_WIDTH,
   fleetBannerFlightDeck: true,
@@ -486,6 +507,7 @@ function load(): DisplayPrefs {
       ...stored,
       uiZoom: sanitizeZoom(stored.uiZoom ?? DEFAULT_ZOOM),
       conversationWidth: sanitizeReadingWidth(stored.conversationWidth),
+      threadLayout: sanitizeThreadLayout(stored.threadLayout),
     };
   } catch {
     return DEFAULTS;
@@ -512,6 +534,8 @@ export const useDisplay = create<DisplayState>((set) => ({
       const next: DisplayPrefs = {
         cleanOutput: patch.cleanOutput ?? s.cleanOutput,
         markdownMode: patch.markdownMode ?? s.markdownMode,
+        threadLayout: sanitizeThreadLayout(patch.threadLayout ?? s.threadLayout),
+        smoothStreaming: patch.smoothStreaming ?? s.smoothStreaming,
         uiZoom: sanitizeZoom(patch.uiZoom ?? s.uiZoom),
         conversationWidth: sanitizeReadingWidth(patch.conversationWidth ?? s.conversationWidth),
         fleetBannerFlightDeck: patch.fleetBannerFlightDeck ?? s.fleetBannerFlightDeck,
@@ -565,6 +589,20 @@ export const useDisplay = create<DisplayState>((set) => ({
       return next;
     }),
 }));
+
+/** A stored layout this build does not know (a newer build's, or garbage) falls back to
+ *  Classic rather than leaving the thread with no layout at all. Pure.
+ *  ⚠️ No module-level constant here: `load()` runs while the module initialises (the store's
+ *  initial state), before any `const` declared below it exists — reading one would throw,
+ *  and `load()`'s catch would silently drop EVERY stored pref back to its default. */
+export function sanitizeThreadLayout(value: unknown): ThreadLayout {
+  return value === "soft" || value === "instrument" ? value : "classic";
+}
+
+/** The global thread layout, stamped as `data-layout` on the thread root. */
+export function useThreadLayout(): ThreadLayout {
+  return useDisplay((s) => s.threadLayout);
+}
 
 /** The global Markdown rendering mode. Read by {@link StreamMarkdown} (which stamps it
  *  as `data-md-mode` on its root and provides it via context to CodeBlock). */
