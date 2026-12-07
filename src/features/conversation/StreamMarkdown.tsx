@@ -7,6 +7,7 @@ import { parseFileMention } from "./fileMentions";
 import { MarkdownModeContext, MarkdownDemoContext } from "./markdownMode";
 import { useMarkdownMode, type MarkdownMode } from "../../store/display";
 import styles from "./Markdown.module.css";
+import { safePartial } from "./smoothRevealCore";
 
 /**
  * Keep filesystem-path hrefs intact through react-markdown's URL sanitizer. Codex
@@ -20,16 +21,6 @@ function preservePathUrls(url: string): string {
   return parseFileMention(url) ? url : defaultUrlTransform(url);
 }
 
-/**
- * While a message is still streaming, drop the trailing incomplete block (split on
- * blank lines) so an unclosed ``` fence / table / ** doesn't flicker as half-parsed
- * markdown. Mirrors the extension's partial-trimmer.
- */
-function trimPartial(text: string): string {
-  const blocks = text.split(/\n\n+/);
-  if (blocks.length > 1) blocks.pop();
-  return blocks.join("\n\n");
-}
 
 const components: Components = {
   // CodeBlock renders its own <pre>, so collapse react-markdown's wrapper.
@@ -79,7 +70,10 @@ export const StreamMarkdown = memo(function StreamMarkdown({
   const globalMode = useMarkdownMode();
   const mode = modeProp ?? globalMode;
   const content = useMemo(
-    () => (streaming ? trimPartial(text) : text),
+    // Still being written: render it as it stands, made safe (see safePartial) — the old
+    // trimmer dropped the whole last paragraph until it ended, so text landed a paragraph at
+    // a time.
+    () => (streaming ? safePartial(text) : text),
     [text, streaming],
   );
   // `data-md-mode` drives the CSS variants (conductor-markdown-modes.css); the context

@@ -19,7 +19,7 @@ import { commands } from "../../ipc/client";
 import { useAnswerPermission, useCancelQueuedMessage, useSendQueuedNow } from "../../ipc/useCommands";
 import { classifyAsk, field } from "../../agent/ask";
 import { isElicitation } from "../../agent/elicitation";
-import { useActivityLabel, useLiveBashCommand } from "../../store/activity";
+import { useActivityLabel, useActivityIsThought, useSubAgentActivity } from "../../store/activity";
 import { RollText } from "../../ui/RollText";
 import { ActivityOrb, useHeldUntilSwap } from "../../ui/orbs/ActivityOrb";
 import { useOrbStateOf } from "../../ui/orbs/useOrbStateOf";
@@ -67,6 +67,7 @@ import { Avatar, Dot, Ico, UserMark, type StreamState } from "../../ui/kit";
 import {
   AiAvatar,
   ConvKindProvider,
+  ConvSignature,
   useConvMachineId,
   useConvServer,
   useConvStreaming,
@@ -74,11 +75,11 @@ import {
   useRowIsCodex,
 } from "./ConvMark";
 import { fileReadErrorText } from "./remoteRead";
+import { DossierCard } from "./DossierCard";
 import { useNow } from "../../ui/useNow";
 import { QuestionCard, QuestionnaireAsk } from "./QuestionnaireAsk";
 import { ElicitationAsk } from "./ElicitationAsk";
 import { PlanCard } from "./PlanCard";
-import { StreamMarkdown } from "./StreamMarkdown";
 import { SubAgentTranscript } from "./SubAgentTranscript";
 import { ThinkingBlock } from "./ThinkingBlock";
 import {
@@ -98,9 +99,18 @@ import {
   type Segment,
   type ToolStep,
 } from "./toolGroup";
-import { useEffectiveCleanOutput, useDisplay } from "../../store/display";
+import { useEffectiveCleanOutput, useDisplay, useThreadLayout } from "../../store/display";
+import { RunAxisScope, ThreadLayoutContext, TurnTrace, useLayout } from "./stepTimingViews";
+import { QuietMount, SmoothMarkdown, useEnterFlag } from "./smoothReveal";
 import { useWorkFold } from "../../store/workFold";
 import { NO_SLOTS, exitDelayMs, useWorkExit } from "./cleanExit";
+import { LIVE_HOLD_MS, useHeldTrue } from "./useHeldTrue";
+
+/** How long the activity line outlives a drop of "running" (ms) — covers a permission granted
+ *  the moment it is asked, a turn the CLI picks back up at once. */
+const ACTIVITY_HOLD_MS = 350;
+/** How long the activity line takes to close once the run is over (ms). Mirrors the CSS. */
+const ACTIVITY_CLOSE_MS = 280;
 import { ClaudeWorkBlock, LiveToolStep, ToolSection, useFlightdeckLabelContext } from "./ToolSection";
 import { SkillChip, UserText } from "./userText";
 import { isCliWake, parseSpecialMessage } from "./specialMessage";
@@ -253,10 +263,12 @@ export function MsgUser({
 }) {
   // A `<task-notification>` (and other CLI-injected markers) reaches us AS a user turn,
   // but the human didn't type it — render the clean card instead of a raw user bubble.
+  // MsgUser is also the disk transcript's bubble (no session there → never an entrance).
+  const enter = useEnterFlag(session ?? "");
   const special = parseSpecialMessage(text);
   if (special) return <SpecialMessageCard data={special} queued={queued} session={session} turnId={turnId} />;
   return (
-    <div className={"cv-msg cv-user" + (queued ? " is-queued" : "")} data-user-turn={turnId}>
+    <div className={"cv-msg cv-user" + (queued ? " is-queued" : "")} data-user-turn={turnId} data-enter={enter ? "" : undefined}>
       <Avatar user><UserMark /></Avatar>
       <div className="cv-bubble">
         {queued ? (
@@ -328,6 +340,7 @@ export function InlineUserMarker({ session, turnId }: { session: string; turnId:
   // …and the same "Send now" as the full bubble, mounted before the early returns too.
   const sendNow = useSendQueuedNow(session);
   const sendNowAvailable = useSendNowAvailable(session);
+  const enter = useEnterFlag(session);
   const text = turn?.streamingText ?? "";
   const images = turn?.images;
   const hasImages = !!(images && images.length);
@@ -350,9 +363,9 @@ export function InlineUserMarker({ session, turnId }: { session: string; turnId:
   return (
     // Same `data-user-turn` anchor as a full user bubble: in clean output this IS the
     // message's place in the thread, so the minimap must be able to scroll to it.
-    <div className={styles.injectedMsg} data-user-turn={turnId}>
+    <div className={styles.injectedMsg + " cv-inj"} data-user-turn={turnId} data-pending={queued ? "" : undefined} data-enter={enter ? "" : undefined}>
       <span
-        className={styles.injectedMsgTag}
+        className={styles.injectedMsgTag + " cv-inj-tag"}
         title={
           queued
             ? "Sent while the agent is working — will be handled along the way"
@@ -387,7 +400,7 @@ export function InlineUserMarker({ session, turnId }: { session: string; turnId:
           </button>
         ) : null}
       </span>
-      <div className={styles.injectedMsgBody}>
+      <div className={styles.injectedMsgBody + " cv-inj-body"}>
         {hasImages ? (
           <div className="cv-user-images">
             {images.map((img, i) => (
@@ -449,6 +462,7 @@ function TurnResultRow({ session, resultId }: { session: string; resultId: strin
   const run = useRunFooter(session, resultId);
   const showTurnDuration = useDisplay((s) => s.showTurnDuration);
   const showModelTime = useDisplay((s) => s.showModelTime);
+  const enter = useEnterFlag(session);
   if (!meta) return null;
   const isError = meta.isError || meta.subtype.startsWith("error");
   // A run renders ONE timing line, under its latest result ("hidden" on the earlier ones):
@@ -459,10 +473,11 @@ function TurnResultRow({ session, resultId }: { session: string; resultId: strin
   let timing: ReactNode = null;
   if (showTurnDuration && run !== "hidden") {
     if (run) {
-      timing = <RunTiming footer={run} showModel={showModelTime} />;
+      timing = <RunTiming session={session} footer={run} showModel={showModelTime} />;
     } else if (meta.durationMs != null) {
       timing = (
-        <div className={styles.turnMeta + " wf-mono"} title="This turn's duration · including model time">
+        <div className={styles.turnMeta + " cv-turnmeta wf-mono"} title="This turn's duration · including model time" data-enter={enter ? "" : undefined}>
+          <ConvSignature session={session} />
           <Ico name="clock" className="sm" />
           <span>{fmtDuration(meta.durationMs)}</span>
           {showModelTime && meta.durationApiMs != null && meta.durationApiMs > 0 && (
@@ -500,7 +515,9 @@ function fmtWholeSeconds(ms: number): string {
  *    last background task (and the follow-up turns it triggered) finished;
  *  - the model time over the whole run, once it is done.
  */
-function RunTiming({ footer, showModel }: { footer: RunFooter; showModel: boolean }) {
+function RunTiming({ session, footer, showModel }: { session: string; footer: RunFooter; showModel: boolean }) {
+  const layout = useLayout();
+  const enter = useEnterFlag(session);
   const done = footer.totalMs != null;
   const total = footer.extended && done ? footer.totalMs : null;
   const title =
@@ -510,7 +527,12 @@ function RunTiming({ footer, showModel }: { footer: RunFooter; showModel: boolea
         ? `${fmtDuration(footer.mainMs)} until the main answer · ${fmtDuration(total)} until the last background task finished`
         : "Time from your message until the answer · including model time";
   return (
-    <div className={styles.turnMeta + " wf-mono"} title={title}>
+    <div className={styles.turnMeta + " cv-turnmeta wf-mono"} title={title} data-enter={enter ? "" : undefined}>
+      <ConvSignature session={session} />
+      {/* Instrument: where the main answer's time went (model / tools / waiting on you). */}
+      {layout === "instrument" ? (
+        <TurnTrace session={session} from={footer.startedAt} to={footer.startedAt + footer.mainMs} />
+      ) : null}
       <Ico name="clock" className="sm" />
       <span>{fmtDuration(footer.mainMs)}</span>
       {footer.backgroundSince != null ? (
@@ -618,6 +640,10 @@ function SubAgentCard({
   // `useConvStreaming`); the sub-thread then stops where the Mac lost it.
   const streaming = useConvStreaming(session);
   const liveRunning = running && streaming;
+  // Soft / Instrument: the "dossier" card (see conductor-layouts.css), with the agent's current
+  // action on one line while it runs.
+  const layout = useLayout();
+  const activity = useSubAgentActivity(session, toolUseId);
   // Where the stream said the transcript is (the task's `output_file` links to it): lets a
   // server read go straight there instead of searching.
   const hint = task?.output_file ?? null;
@@ -712,6 +738,50 @@ function SubAgentCard({
         body = <div className={styles.subEmpty}>No transcript for this sub-agent.</div>;
         break;
     }
+    // Opened by the user: the transcript it shows was already there (no entrance, a live tail
+    // shown as far as it has got). Kept across the source switches above, so a sub-turn
+    // streaming in once it is open still arrives live.
+    body = <QuietMount>{body}</QuietMount>;
+  }
+
+  if (layout !== "classic") {
+    const duration = run?.duration_ms != null ? fmtDuration(run.duration_ms) : null;
+    const figures = [
+      model ? shortModel(model) : null,
+      run?.tokens != null ? `${fmtTokens(run.tokens)} tokens` : null,
+      run?.tool_uses != null ? `${run.tool_uses} tools` : null,
+      duration,
+    ].filter((f): f is string => !!f);
+    return (
+      <DossierCard
+        kind="agent"
+        icon="spark"
+        label="Sub-agent"
+        type={subagentType}
+        state={running ? "run" : failed ? "err" : stopped ? "stop" : "done"}
+        doneLabel={duration ?? "Done"}
+        title={label}
+        chev="chev"
+        open={open}
+        expanded={open}
+        onActivate={() => setOpen((o) => !o)}
+      >
+        {running && activity ? (
+          <div className="cv-dossier-now">
+            <span className="cv-dossier-now-a" aria-hidden="true">
+              ↳
+            </span>
+            <RollText text={activity} className="cv-dossier-now-t" fluid />
+          </div>
+        ) : null}
+        {open ? (
+          <div className="cv-dossier-body">
+            {body}
+            {figures.length ? <div className="cv-dossier-figs">{figures.map((f) => <span key={f}>{f}</span>)}</div> : null}
+          </div>
+        ) : null}
+      </DossierCard>
+    );
   }
 
   return (
@@ -788,8 +858,21 @@ function LiveRunSection({
   const singleResult = useToolResult(session, single?.id ?? "");
   const fd = useFlightdeckLabelContext(single, singleResult?.content);
   const services = useDisplay((s) => s.mcpServiceLogos);
-  return (
-    <ToolSection title={runHeader(steps, tosseCards, fd, services)} errored={errored} live={live}>
+  const layout = useLayout();
+  const enter = useEnterFlag(session);
+  const ids = useMemo(() => steps.map((s) => s.id), [steps]);
+  // One of its calls waits on the user's permission (the Instrument rail draws it amber).
+  const waiting = useConversationStore(
+    (s) => s.sessions[session]?.pendingPermissions.some((p) => ids.includes(p.tool_use_id)) ?? false,
+  );
+  const section = (
+    <ToolSection
+      title={runHeader(steps, tosseCards, fd, services)}
+      errored={errored}
+      live={live}
+      state={waiting ? "wait" : live ? "run" : "done"}
+      enter={enter}
+    >
       {steps.map((step) =>
         motion ? (
           <MotionWrap key={step.id} mode={motion.mode} slot={motion.slots.get(step.id) ?? null}>
@@ -800,6 +883,14 @@ function LiveRunSection({
         ),
       )}
     </ToolSection>
+  );
+  // Instrument: the run's time axis, on which each row draws its bar.
+  return layout === "instrument" ? (
+    <RunAxisScope session={session} ids={ids} active={active}>
+      {section}
+    </RunAxisScope>
+  ) : (
+    section
   );
 }
 
@@ -820,7 +911,13 @@ function LiveThinkingBlock({ session, text }: { session: string; text: string })
   const now = useNow(1000);
   const elapsed = startedAt != null ? now - startedAt : 0;
   const durationMs = show && elapsed >= 1000 ? Math.floor(elapsed / 1000) * 1000 : null;
-  return <ThinkingBlock text={text} finalized={false} durationMs={durationMs} />;
+  // Arrives live: opens to its height (smoothReveal) instead of pushing the activity line down.
+  const enter = useEnterFlag(session);
+  return (
+    <div className="cv-livethink" data-enter={enter ? "" : undefined}>
+      <ThinkingBlock text={text} finalized={false} durationMs={durationMs} />
+    </div>
+  );
 }
 
 /** One half of the travel choreography: an item shrinking OUT of the clear zone, or the same
@@ -923,7 +1020,7 @@ function renderSegment(
   liveIdx: number,
   motion?: WorkMotion,
 ): ReactNode {
-  if (seg.kind === "text") return <StreamMarkdown key={seg.key} text={seg.text} />;
+  if (seg.kind === "text") return <SmoothMarkdown key={seg.key} session={session} text={seg.text} />;
   if (seg.kind === "thinking")
     return <FrozenThinkingBlock key={seg.key} session={session} text={seg.text} />;
   if (seg.kind === "marker")
@@ -1071,6 +1168,7 @@ function renderFoldedWork(
         foldConv={session}
         foldKey={roundKey}
         jumpAnchors={sentMessageIds(folded)}
+        stepIds={workStepIds(folded)}
       >
         {renderSegments(session, folded, false, -1, motion)}
       </ClaudeWorkBlock>
@@ -1092,6 +1190,7 @@ function renderFoldedWork(
         foldConv={session}
         foldKey={`${roundKey}#${idx}`}
         jumpAnchors={sentMessageIds(c)}
+        stepIds={workStepIds(c)}
       >
         {renderSegments(session, c, false, -1, motion)}
       </ClaudeWorkBlock>,
@@ -1221,7 +1320,10 @@ function CleanBlocks({
   const split = live ? liveVisibleStart(atoms, isRunning, LIVE_WINDOW) : atoms.length;
   // Purely cosmetic: hold the atoms that just crossed the cut so they can animate towards the
   // block instead of being cut out. `split` — WHAT folds and WHEN — is untouched.
-  const exit = useWorkExit(atomIds, split, live, (key) => !stayingInClear.has(key));
+  // Enabled past the end of the run too: when the round settles, its last live rows fly into
+  // the block like every row before them, instead of the whole live region vanishing at once
+  // (a jump of everything around it).
+  const exit = useWorkExit(atomIds, split, true, (key) => !stayingInClear.has(key));
 
   // Settled response ending on tools (no closing prose): render unfolded — folding everything
   // would leave nothing in clear.
@@ -1230,28 +1332,31 @@ function CleanBlocks({
   }
 
   const folded = atomsToSegments(atoms.slice(0, split), "fold");
-  const visible = live ? atomsToSegments(atoms.slice(exit.visStart), "vis") : [];
+  // Live — or the run just settled and its last rows are still flying into the block.
+  const inFlight = !live && exit.visStart < atoms.length;
+  const visible = live || inFlight ? atomsToSegments(atoms.slice(exit.visStart), "vis") : [];
   // Expand the trailing run of the visible region so its steps show live (spinner → result).
   let liveIdx = -1;
-  visible.forEach((s, i) => {
-    if (s.kind === "run") liveIdx = i;
-  });
+  if (live)
+    visible.forEach((s, i) => {
+      if (s.kind === "run") liveIdx = i;
+    });
 
   // The same atoms drive both halves: leaving the clear zone, arriving inside the block. Both
   // are ALWAYS objects — an empty slot map says "nothing is moving". Dropping the prop instead
   // would make the wrapper vanish at a stable key, remounting everything under it (a settling
   // round would snap every expanded section and step row shut, and discard any sub-agent
   // transcript already fetched). See renderSegments.
-  const leaving: WorkMotion = { mode: "exit", slots: live ? exit.slots : NO_SLOTS };
+  const leaving: WorkMotion = { mode: "exit", slots: exit.slots };
   const arriving: WorkMotion = {
     mode: "enter",
-    slots: live && foldOpen ? exit.slots : NO_SLOTS,
+    slots: foldOpen ? exit.slots : NO_SLOTS,
   };
 
   return (
     <>
       {folded.length > 0 ? renderFoldedWork(session, folded, roundKey, arriving, wokenIds) : null}
-      {visible.length > 0 ? renderSegments(session, visible, true, liveIdx, leaving) : null}
+      {visible.length > 0 ? renderSegments(session, visible, live, liveIdx, leaving) : null}
       {final.length > 0 ? renderSegments(session, final, false, -1) : null}
     </>
   );
@@ -1293,10 +1398,18 @@ function AssistantBlocks({
   // dedicated CRM rendering existed.
   const tosseCards = useTosseToolCards();
   const segments = groupBlocks(blocks, false, bgSet, tosseCards);
+  // Switching clean output or the layout rebuilds the response in place: what that remounts
+  // was already on screen, even mid-run — no entrance, no reveal (see QuietMount).
+  const layout = useLayout();
+  const epoch = `${cleanOutput ? "clean" : "raw"}:${layout}`;
 
   if (!cleanOutput) {
     const lastIdx = segments.length - 1;
-    return <>{renderSegments(session, segments, live, live ? lastIdx : -1)}</>;
+    return (
+      <QuietMount quietOnMount={false} epoch={epoch}>
+        {renderSegments(session, segments, live, live ? lastIdx : -1)}
+      </QuietMount>
+    );
   }
 
   // Clean output: fold this response's intermediate work, keep the concluding message in
@@ -1304,27 +1417,30 @@ function AssistantBlocks({
   // across the live → settled transition; it handles the live / settled / ends-on-tools
   // cases internally.
   const { work, final } = splitFinalMessage(segments);
-  return <CleanBlocks session={session} work={work} final={final} live={live} roundKey={roundKey} />;
+  return (
+    <QuietMount quietOnMount={false} epoch={epoch}>
+      <CleanBlocks session={session} work={work} final={final} live={live} roundKey={roundKey} />
+    </QuietMount>
+  );
 }
 
 function MsgAI({
   session,
   turnId,
   busy,
-  awaiting,
 }: {
   session: string;
   turnId: string;
   busy: boolean;
-  awaiting: boolean;
 }) {
   const turn = useTurn(session, turnId);
   if (!turn) return null;
   // The trailing run is shown live (bottom indicator) only for the turn that is ACTIVELY
   // streaming — keyed on the turn's own status, not the last timeline entry, so a queued
-  // user message landing after it doesn't un-suppress this run; and not while paused on a
-  // permission prompt (`awaiting`), so the pending tool still shows as a section.
-  const live = busy && !awaiting && turn.status === "streaming";
+  // user message landing after it doesn't un-suppress this run. A pending permission prompt
+  // or question does not end the run: its live actions stay up (the question shows below
+  // them). Held (see useHeldTrue) against instants where "running" drops.
+  const live = useHeldTrue(busy && turn.status === "streaming", LIVE_HOLD_MS);
   return (
     <div className="cv-msg cv-ai">
       <AiAvatar session={session} />
@@ -1336,7 +1452,7 @@ function MsgAI({
           <AssistantBlocks session={session} blocks={turn.blocks} live={live} roundKey={turnId} />
         )}
         {turn.streamingThinking && <LiveThinkingBlock session={session} text={turn.streamingThinking} />}
-        {turn.streamingText && <StreamMarkdown text={turn.streamingText} streaming />}
+        {turn.streamingText && <SmoothMarkdown session={session} text={turn.streamingText} streaming />}
       </div>
     </div>
   );
@@ -1359,7 +1475,6 @@ function MsgAIGroup({
   turnIds,
   markers,
   busy,
-  awaiting,
   onRewind,
   onFork,
   forkBusy,
@@ -1368,7 +1483,6 @@ function MsgAIGroup({
   turnIds: string[];
   markers?: RoundMarker[];
   busy: boolean;
-  awaiting: boolean;
   /** When set, show the rewind hover control on this response. */
   onRewind?: () => void;
   /** When set, show the fork hover control on this response. */
@@ -1387,13 +1501,16 @@ function MsgAIGroup({
   const lastTurn = useTurn(session, turnIds[turnIds.length - 1]);
   // Turns stay "streaming" until turn_result, so the group is live while its last turn
   // streams → the combined trailing run shows live and collapses once the turn settles.
-  const live = busy && !awaiting && lastTurn?.status === "streaming";
+  // Held (see useHeldTrue): a run that drops this for an instant must not fold and unfold.
+  // A pending question does not end the run: its live actions stay up (the question shows
+  // below them).
+  const live = useHeldTrue(busy && lastTurn?.status === "streaming", LIVE_HOLD_MS);
   const blocks = useMemo(
     () => interleaveMarkers(blocksByTurn, markers ?? []),
     [blocksByTurn, markers],
   );
   return (
-    <div className="cv-msg cv-ai">
+    <div className="cv-msg cv-ai" data-live={live ? "" : undefined}>
       <AiAvatar session={session} />
       <div className="cv-aibody">
         {blocks.length > 0 && (
@@ -1402,7 +1519,7 @@ function MsgAIGroup({
         {lastTurn?.streamingThinking && (
           <LiveThinkingBlock session={session} text={lastTurn.streamingThinking} />
         )}
-        {lastTurn?.streamingText && <StreamMarkdown text={lastTurn.streamingText} streaming />}
+        {lastTurn?.streamingText && <SmoothMarkdown session={session} text={lastTurn.streamingText} streaming />}
         <MessageActions onRewind={onRewind} onFork={onFork} forkBusy={forkBusy} />
       </div>
     </div>
@@ -1413,6 +1530,7 @@ function MsgAIGroup({
 
 function AskTurn({ session, request }: { session: string; request: PermissionRequestPayload }) {
   const answer = useAnswerPermission(session);
+  const enter = useEnterFlag(session);
   // AskUserQuestion is an interactive questionnaire, not a yes/no prompt.
   if (request.tool_name === "AskUserQuestion") {
     return <QuestionnaireAsk session={session} request={request} />;
@@ -1428,7 +1546,7 @@ function AskTurn({ session, request }: { session: string; request: PermissionReq
     answer.mutate({ requestId: request.request_id, decision: { behavior: "deny", message: "Rejected." } });
 
   return (
-    <div className="cv-msg cv-ai">
+    <div className="cv-msg cv-ai" data-enter={enter ? "" : undefined}>
       <AiAvatar session={session} />
       <div className="cv-aibody">
         <div className="cv-ask-turn">
@@ -1474,6 +1592,7 @@ export function ConductorThread({
    *  modal — a destructive rewind or a background-switching fork is never meant there). */
   disableControls?: boolean;
 }) {
+  const layout = useThreadLayout();
   const rawPlan = useTimelineRender(session);
   // In clean output, a mid-turn marker (control-change bar / injected message) split the
   // assistant response into two `ai` groups → two work sections. Coalesce them back into one
@@ -1516,7 +1635,28 @@ export function ConductorThread({
   const state = useSessionState(session);
   const busy = state?.busy ?? false;
   const awaiting = state?.awaiting_permission ?? false;
+  // The activity line: held briefly (an instant where "running" drops changes nothing), and
+  // when it does go it CLOSES (height to 0 over ACTIVITY_CLOSE_MS) instead of vanishing — a
+  // line that disappears at once drops everything above it in one jump.
+  const working = useHeldTrue(busy && !awaiting, ACTIVITY_HOLD_MS);
+  const [activityShown, setActivityShown] = useState(working);
+  const activityLeaving = !working && activityShown;
+  useEffect(() => {
+    if (working) {
+      setActivityShown(true);
+      return;
+    }
+    if (!activityShown) return;
+    const t = setTimeout(() => setActivityShown(false), ACTIVITY_CLOSE_MS);
+    return () => clearTimeout(t);
+  }, [working, activityShown]);
   const empty = plan.length === 0 && pending.length === 0;
+  // Switching clean output or the layout rebuilds the thread in place: the rounds clean output
+  // merged split back into their parts, the markers it absorbed return to their own rows — all
+  // of it already on screen, even mid-run. Rows mounting in that commit arrive quietly (see
+  // QuietMount), and the root's `data-epoch` tells the growth observer (THREAD_EPOCH_ATTR in
+  // smoothReveal) that nothing in that commit opens.
+  const displayEpoch = `${cleanOutput ? "clean" : "raw"}:${layout}`;
 
   // ── Message hover controls: rewind (in place) + fork (new conversation) ──
   // Gated by the display pref, and only on a SETTLED conversation (both operate on the
@@ -1674,9 +1814,10 @@ export function ConductorThread({
   return (
     // Answered once here, for every row in the thread: see ConvKindProvider.
     <ConvKindProvider session={session}>
-    <div className="cv-thread" ref={scrollRef}>
+    <ThreadLayoutContext.Provider value={layout}>
+    <div className="cv-thread" ref={scrollRef} data-layout={layout}>
       <StreamFollow session={session} onRender={onRender} />
-      <div className="cv-thread-inner">
+      <div className="cv-thread-inner" data-epoch={displayEpoch}>
         {empty && !busy ? (
           <div className={styles.empty}>Start the conversation by sending a message.</div>
         ) : (
@@ -1686,77 +1827,82 @@ export function ConductorThread({
               today
               <span className="wf-line" />
             </div>
-            {plan.map((item, idx) => {
-              if (item.kind === "ai") {
-                const aiId = item.ids[item.ids.length - 1];
-                return (
-                  <MsgAIGroup
-                    key={item.ids[0]}
-                    session={session}
-                    turnIds={item.ids}
-                    markers={item.markers}
-                    busy={busy}
-                    awaiting={awaiting}
-                    onRewind={
-                      offerControls && hasUserAfter(idx) && (!isCodex || codexCutTurnId(idx, false) != null)
-                        ? () =>
-                            setRewindTarget({
-                              id: aiId,
-                              isUser: false,
-                              text: null,
-                              occurrence: null,
-                              codexLastTurnId: codexCutTurnId(idx, false),
-                            })
-                        : undefined
-                    }
-                    onFork={
-                      offerControls && (!isCodex || codexCutTurnId(idx, false) != null)
-                        ? () => doFork(aiId, false, codexCutTurnId(idx, false))
-                        : undefined
-                    }
-                    forkBusy={forkingId === aiId}
-                  />
-                );
-              }
-              if (item.kind === "user") {
-                // Not the first prompt, and not a mid-work injection (not a clean boundary).
-                const boundary =
-                  idx !== firstUserIdx &&
-                  !isInjected(item.id) &&
-                  (!isCodex || codexCutTurnId(idx, true) != null);
-                const usable = offerControls && boundary;
-                return (
-                  <TurnRow
-                    key={item.id}
-                    session={session}
-                    turnId={item.id}
-                    onRewind={
-                      usable
-                        ? () => {
-                            const loc = userTarget(item.id);
-                            setRewindTarget({
-                              id: item.id,
-                              isUser: true,
-                              text: loc.text,
-                              occurrence: loc.occurrence,
-                              codexLastTurnId: codexCutTurnId(idx, true),
-                            });
-                          }
-                        : undefined
-                    }
-                    onFork={usable ? () => doFork(item.id, true, codexCutTurnId(idx, true)) : undefined}
-                    forkBusy={forkingId === item.id}
-                  />
-                );
-              }
-              if (item.kind === "error")
-                return <MsgError key={item.id} session={session} errorId={item.id} />;
-              if (item.kind === "notice")
-                return <NoticeRow key={item.id} session={session} noticeId={item.id} />;
-              if (item.kind === "turn_result")
-                return <TurnResultRow key={item.id} session={session} resultId={item.id} />;
-              return null;
-            })}
+            <QuietMount quietOnMount={false} epoch={displayEpoch}>
+              {plan.map((item, idx) => {
+                if (item.kind === "ai") {
+                  const aiId = item.ids[item.ids.length - 1];
+                  return (
+                    <MsgAIGroup
+                      key={item.ids[0]}
+                      session={session}
+                      turnIds={item.ids}
+                      markers={item.markers}
+                      busy={busy}
+                      onRewind={
+                        offerControls && hasUserAfter(idx) && (!isCodex || codexCutTurnId(idx, false) != null)
+                          ? () =>
+                              setRewindTarget({
+                                id: aiId,
+                                isUser: false,
+                                text: null,
+                                occurrence: null,
+                                codexLastTurnId: codexCutTurnId(idx, false),
+                              })
+                          : undefined
+                      }
+                      onFork={
+                        offerControls && (!isCodex || codexCutTurnId(idx, false) != null)
+                          ? () => doFork(aiId, false, codexCutTurnId(idx, false))
+                          : undefined
+                      }
+                      forkBusy={forkingId === aiId}
+                    />
+                  );
+                }
+                if (item.kind === "user") {
+                  // Not the first prompt, and not a mid-work injection (not a clean boundary).
+                  const boundary =
+                    idx !== firstUserIdx &&
+                    !isInjected(item.id) &&
+                    (!isCodex || codexCutTurnId(idx, true) != null);
+                  const usable = offerControls && boundary;
+                  return (
+                    <TurnRow
+                      key={item.id}
+                      session={session}
+                      turnId={item.id}
+                      onRewind={
+                        usable
+                          ? () => {
+                              const loc = userTarget(item.id);
+                              setRewindTarget({
+                                id: item.id,
+                                isUser: true,
+                                text: loc.text,
+                                occurrence: loc.occurrence,
+                                codexLastTurnId: codexCutTurnId(idx, true),
+                              });
+                            }
+                          : undefined
+                      }
+                      onFork={usable ? () => doFork(item.id, true, codexCutTurnId(idx, true)) : undefined}
+                      forkBusy={forkingId === item.id}
+                    />
+                  );
+                }
+                if (item.kind === "error")
+                  return <MsgError key={item.id} session={session} errorId={item.id} />;
+                if (item.kind === "notice")
+                  return <NoticeRow key={item.id} session={session} noticeId={item.id} />;
+                if (item.kind === "turn_result")
+                  return <TurnResultRow key={item.id} session={session} resultId={item.id} />;
+                return null;
+              })}
+            </QuietMount>
+            {/* Room a live turn keeps for what just folded away, filled by what arrives next
+                (sized by useStickToBottom — see its SLACK). Above the asks and the activity
+                line, so the new section writes into it and nothing under it moves. */}
+            <div className="cv-slack" aria-hidden="true" />
             {pending
               // ExitPlanMode's approval is hosted ON its plan card (see PlanCard) — which
               // finds this pending request by tool_use_id — so it must NOT also appear as a
@@ -1766,7 +1912,12 @@ export function ConductorThread({
               .map((req) => (
                 <AskTurn key={req.request_id} session={session} request={req} />
               ))}
-            {busy && !awaiting ? <WorkingIndicator session={session} /> : <IdleLinkLine session={session} />}
+            {activityShown ? (
+              <div className="cv-activity-shell" data-leaving={activityLeaving ? "" : undefined}>
+                <WorkingIndicator session={session} />
+              </div>
+            ) : null}
+            {!working ? <IdleLinkLine session={session} /> : null}
           </>
         )}
       </div>
@@ -1811,6 +1962,7 @@ export function ConductorThread({
         ) : null}
       </ConfirmDialog>
     </div>
+    </ThreadLayoutContext.Provider>
     </ConvKindProvider>
   );
 }
@@ -1874,21 +2026,23 @@ function IdleLinkLine({ session }: { session: string }) {
  * never describe the agent differently — instead of the raw protocol hint.
  */
 function WorkingIndicator({ session }: { session: string }) {
+  // The action's NAME, as its step row will read it ("Run the unit tests" — never the raw
+  // command), or the thinking word. Thought shimmers; an action's name stays still.
   const activity = useActivityLabel(session);
-  // Special case: when the live tool is a FOREGROUND shell command, show it
-  // terminal-style ("$ command…") rather than the generic "Running …" phrase — the
-  // bottom-of-terminal feel of the CLI. Any other activity keeps the plain line.
-  const bash = useLiveBashCommand(session);
+  const thought = useActivityIsThought(session);
   const sessionState = useSessionState(session);
   // A remote conversation's SSH link is down — highest priority, above `retry` below:
   // the Mac cannot see what the turn is doing, so the true thing to say is what it is
   // doing about the link (dialing, or waiting until the next try). See
   // `SessionStatePayload.link`'s own doc (Rust) and `agent/remoteLink.ts`.
   const link = useRemoteLinkView(session);
+  const layout = useLayout();
+  const runStart = useRunStartedAt(session);
+  const enter = useEnterFlag(session) ? "" : undefined;
   // The activity orb: its shape says what the agent is doing, and the words beside it change
   // when the orb swaps shape — held on the previous activity until then.
   const orbState = useOrbStateOf(session);
-  const shown = useHeldUntilSwap(session, orbState, { activity, bash });
+  const shown = useHeldUntilSwap(session, orbState, { activity, thought });
   const mark = <ActivityOrb channel={session} state={orbState} tone="--wf-accent" />;
   if (link) return <RemoteLinkLine view={link} trailing={<LiveElapsed session={session} />} />;
   // The model API connection dropped and Claude Code is retrying on its own. It takes
@@ -1900,9 +2054,9 @@ function WorkingIndicator({ session }: { session: string }) {
   if (retry) {
     const progress = retry.attempt && retry.max ? ` (${retry.attempt}/${retry.max})` : "";
     return (
-      <div className={styles.activity}>
+      <div className={styles.activity + " cv-activity"} data-enter={enter}>
         <Ico name="refresh" className={"sm " + styles.retrySpin} />
-        <RollText text={`API connection lost — retrying${progress}`} />
+        <RollText text={`API connection lost — retrying${progress}`} className="cv-act-label" fluid />
         <LiveElapsed session={session} />
       </div>
     );
@@ -1910,24 +2064,26 @@ function WorkingIndicator({ session }: { session: string }) {
   // The CLI is compacting the conversation: its own clock, not the turn's.
   if (sessionState?.activity === "compacting") {
     return (
-      <div className={styles.activity}>
+      <div className={styles.activity + " cv-activity"} data-enter={enter}>
         {mark}
-        <RollText text={shown.activity} />
+        <RollText text={shown.activity} className="cv-act-label" fluid />
         <CompactingElapsed session={session} />
       </div>
     );
   }
   return (
-    <div className={styles.activity}>
+    <div className={styles.activity + " cv-activity"} data-enter={enter}>
       {mark}
-      {shown.bash ? (
-        <code className={"cv-shellrun wf-mono"} title={shown.bash}>
-          <span className="cv-shellrun-p" aria-hidden="true">$</span>
-          {shown.bash}
-        </code>
-      ) : (
-        <RollText text={shown.activity} />
-      )}
+      {/* Every change of the words rolls (thinking word → action → next action), and the
+          line's width follows smoothly so the clock beside it never jumps. */}
+      <RollText
+        text={shown.activity}
+        className="cv-act-label"
+        textClassName={shown.thought ? "cv-act-shimmer" : undefined}
+        fluid
+      />
+      {/* Instrument: the live turn's trace — where its time is going, growing as it runs. */}
+      {layout === "instrument" && runStart != null ? <TurnTrace session={session} from={runStart} to={null} /> : null}
       <LiveElapsed session={session} />
     </div>
   );
@@ -1953,16 +2109,14 @@ export function TurnRow({
   session,
   turnId,
   busy = false,
-  awaiting = false,
   onRewind,
   onFork,
   forkBusy,
 }: {
   session: string;
   turnId: string;
-  /** Session-level flags; MsgAI derives `live` from them + the turn's own status. */
+  /** Session-level busy flag; MsgAI derives `live` from it + the turn's own status. */
   busy?: boolean;
-  awaiting?: boolean;
   /** Rewind/fork handlers for a USER turn (passed through to MsgUser's hover controls). */
   onRewind?: () => void;
   onFork?: () => void;
@@ -2005,5 +2159,5 @@ export function TurnRow({
       />
     );
   }
-  return <MsgAI session={session} turnId={turnId} busy={busy} awaiting={awaiting} />;
+  return <MsgAI session={session} turnId={turnId} busy={busy} />;
 }

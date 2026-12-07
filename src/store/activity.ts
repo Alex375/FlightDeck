@@ -28,8 +28,8 @@ function truncate(s: string, n: number): string {
 /**
  * A human phrase for a tool_use: short English verb + its most telling argument
  * ("Read App.tsx", "Run pnpm test"). English by request — the tool action names
- * read like the claude.ai/code transcript, and the in-flight indicator and the
- * settled step row share this label so they stay identical. (The generic working
+ * read like the claude.ai/code transcript. The in-flight indicator names a tool like its
+ * settled step row does (see `liveToolLabel`), so the two never disagree. (The generic working
  * states — "Thinking…", "Writing a reply…" — live in describeActivity.)
  */
 export function toolActivityLabel(name: string, input: JsonValue): string {
@@ -105,10 +105,21 @@ export function toolActivityLabel(name: string, input: JsonValue): string {
   }
 }
 
-interface ToolUseRef {
+export interface ToolUseRef {
   id: string;
   name: string;
   input: JsonValue;
+}
+
+/** The live line's name for an in-flight tool: what its step row will read — the agent's own
+ *  `description` for a shell command or a sub-agent ("Run the tests"), never the raw command —
+ *  else the verb + argument phrase. Pure. */
+export function liveToolLabel(name: string, input: JsonValue): string {
+  if (name === "Bash" || name === "Agent" || name === "Task") {
+    const d = field(input, "description");
+    if (d && d.trim()) return d.trim();
+  }
+  return toolActivityLabel(name, input);
 }
 
 /**
@@ -121,7 +132,7 @@ interface ToolUseRef {
  * newest-first also surfaces a slow Read still running when a later parallel tool
  * (batched in the same message) already returned.
  */
-function lastInFlightMainToolUse(entry: SessionEntry): ToolUseRef | null {
+export function lastInFlightMainToolUse(entry: SessionEntry): ToolUseRef | null {
   for (let i = entry.timeline.length - 1; i >= 0; i--) {
     const e = entry.timeline[i];
     if (e.kind !== "turn") continue;
@@ -187,7 +198,7 @@ function classifyActivity(entry: SessionEntry): { generic: boolean; label: strin
   if (tool)
     return {
       generic: false,
-      label: toolActivityLabel(tool.name, tool.input),
+      label: liveToolLabel(tool.name, tool.input),
       source: { kind: "tool", name: tool.name },
     };
 
@@ -251,21 +262,41 @@ export function useActivityLabel(convId: string): string {
 }
 
 /**
- * The FOREGROUND shell command running RIGHT NOW (the in-flight main-thread Bash) —
- * the live "$ command…" terminal indicator. `null` when the live tool isn't a Bash.
- * A `run_in_background: true` Bash gets its tool_result immediately, so it is never
- * "in flight" here — those are surfaced in the pinned <BashBar> instead. Returns the
- * full command (the indicator truncates for display). Pure for testing.
+ * True while the live line names THOUGHT rather than an action — the generic thinking state or
+ * the reply being written. The conversation's working line shimmers then (an action's name stays
+ * still: it is a fact, not a mood).
  */
-export function liveBashCommand(entry: SessionEntry | undefined): string | null {
-  if (!entry) return null;
-  const tool = lastInFlightMainToolUse(entry);
-  if (!tool || tool.name !== "Bash") return null;
-  const c = field(tool.input, "command");
-  return c && c.trim() ? c.trim() : null;
+export function useActivityIsThought(convId: string): boolean {
+  return useConversationStore((s) => {
+    const k = activityKind(s.sessions[convId]).kind;
+    return k === "thinking" || k === "writing";
+  });
 }
 
-/** Reactive live foreground shell command for a conversation (by stable id). */
-export function useLiveBashCommand(convId: string): string | null {
-  return useConversationStore((s) => liveBashCommand(s.sessions[convId]));
+/**
+ * What a sub-agent is doing right now, read from its live sub-thread (the turns streamed under
+ * the `Agent` tool_use that launched it): its in-flight tool, named like a step row; else
+ * "Writing…" while it streams its answer; else the last tool it used. `null` before it acts.
+ * Primitive result → re-renders only when the line changes.
+ */
+export function useSubAgentActivity(convId: string, parentToolUseId: string): string | null {
+  return useConversationStore((s) => {
+    const entry = s.sessions[convId];
+    const ids = entry?.subThreads[parentToolUseId];
+    if (!entry || !ids || ids.length === 0) return null;
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const t = entry.turns[ids[i]];
+      if (!t || t.role !== "assistant") continue;
+      for (let b = t.blocks.length - 1; b >= 0; b--) {
+        const blk = t.blocks[b];
+        if (blk.type === "tool_use" && !entry.toolResults[blk.id]) return liveToolLabel(blk.name, blk.input);
+      }
+      if (t.status === "streaming" && t.streamingText.trim() !== "") return "Writing…";
+      for (let b = t.blocks.length - 1; b >= 0; b--) {
+        const blk = t.blocks[b];
+        if (blk.type === "tool_use") return liveToolLabel(blk.name, blk.input);
+      }
+    }
+    return null;
+  });
 }

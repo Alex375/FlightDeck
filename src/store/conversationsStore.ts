@@ -2631,10 +2631,11 @@ async function loadConversationHistoryOnce(convId: string): Promise<void> {
     // history goes around it — the older turns above — never all of it below.
     mergeHistory(convId, read.items);
   } else {
-    // `hydrating: true` — replayed history has no wall-clock meaning, so suppress the
-    // live tool/thinking duration stamps (else every reloaded tool shows a bogus "0ms").
+    // `hydrating: "history"` — a restored transcript has no wall-clock meaning, so suppress the
+    // live tool/thinking duration stamps (else every reloaded tool shows a bogus "0ms"), and its
+    // calls are never taken for the running turn's (see `Hydration`).
     // ONE commit for the whole history: subscribers derive once, not once per item.
-    applyItems(convId, read.items, true);
+    applyItems(convId, read.items, "history");
     // The transcript carries NO `turn_result`, so the remote-replay anchor was never
     // re-armed during hydration — pin it to the end now, so the FIRST live remote turn
     // splices at the tail of the restored history, not above it.
@@ -2689,9 +2690,9 @@ export async function reloadConversationHistory(convId: string): Promise<boolean
     return true;
   }
   resetSession(convId);
-  // `hydrating: true` — see loadConversationHistory: suppress live duration stamps on replay;
-  // one commit for the whole history.
-  applyItems(convId, read.items, true);
+  // `hydrating: "history"` — see loadConversationHistory: suppress live duration stamps on
+  // replay; one commit for the whole history.
+  applyItems(convId, read.items, "history");
   // Transcript carries no `turn_result` → pin the remote-replay anchor to the tail so
   // a later live remote turn splices at the end, not above the restored history.
   reanchorReplay(convId);

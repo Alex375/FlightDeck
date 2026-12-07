@@ -250,6 +250,8 @@ export function runEndAll(clock: RunClock, now: number): RunClock {
 
 /** What a `turn_result` footer shows for its run. */
 export interface RunFooter {
+  /** Wall-clock start of the run (the user's Enter) — where its trace starts. */
+  startedAt: number;
   /** Enter → the main agent's answer. */
   mainMs: number;
   /** Enter → the last of the run's work, once it is all done; `null` while it runs. */
@@ -280,6 +282,7 @@ export function runFooterFor(clock: RunClock | undefined, resultId: string): Run
   const live = run.endedAt == null;
   const backgroundPhase = live && run.running.length > 0 && !mainLoopActive(clock, idx);
   return {
+    startedAt: run.startedAt,
     mainMs: Math.max(0, (run.mainEndedAt ?? run.startedAt) - run.startedAt),
     totalMs: live ? null : Math.max(0, run.endedAt! - run.startedAt),
     backgroundSince: backgroundPhase ? run.startedAt : null,

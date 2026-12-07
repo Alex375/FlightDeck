@@ -54,3 +54,27 @@ describe("resolveCleanOutput — per-conversation tristate", () => {
     expect(resolveCleanOutput(false, true)).toBe(false);
   });
 });
+
+describe("thread layout", () => {
+  afterEach(() => localStorage.clear());
+
+  it("is Classic on a fresh install", async () => {
+    expect((await bootWith(null)).threadLayout).toBe("classic");
+  });
+
+  // The regression this pins: the layout's validator ran while the module was initialising and
+  // read a constant declared further down → it threw, and load()'s catch dropped EVERY stored
+  // pref (clean output included) back to its default.
+  it("loads a stored layout without losing the other stored prefs", async () => {
+    const s = await bootWith({ cleanOutput: true, markdownMode: "minimal", threadLayout: "instrument" });
+    expect(s.threadLayout).toBe("instrument");
+    expect(s.cleanOutput).toBe(true);
+    expect(s.markdownMode).toBe("minimal");
+  });
+
+  it("falls back to Classic for a layout this build does not know", async () => {
+    const s = await bootWith({ cleanOutput: true, threadLayout: "timeline-3d" });
+    expect(s.threadLayout).toBe("classic");
+    expect(s.cleanOutput).toBe(true);
+  });
+});

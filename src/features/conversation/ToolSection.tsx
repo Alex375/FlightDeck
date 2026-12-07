@@ -11,11 +11,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "../../ipc/client";
 import { field } from "../../agent/ask";
 import {
+  usePendingPermission,
+  usePermissionWait,
   useSessionState,
   useToolResult,
   useToolDuration,
   useToolStartedAt,
 } from "../../store/conversationStore";
+import { StepBar, WorkTicks, useLayout } from "./stepTimingViews";
+import { QuietMount, useEnterFlag, useMountingRender } from "./smoothReveal";
 import { useDisplay } from "../../store/display";
 import { fmtDuration } from "../../agent/subagentMeta";
 import { useNow } from "../../ui/useNow";
@@ -157,6 +161,10 @@ function SummaryBadge({ summary }: { summary: StepSummary }) {
   return <span className="cv-step-sum">{summary.text}</span>;
 }
 
+/** What a step is doing, stamped as `data-state` on its row: the Soft and Instrument layouts
+ *  draw it (shimmer / hatched bar / amber pause) instead of the Classic dot and check. */
+export type StepState = "run" | "wait" | "err" | "ok" | "idle";
+
 /** One compact, expandable row inside a section. Presentational: the live and disk
  *  wrappers resolve the result and hand the body in as `children`. */
 export function ToolStepRow({
@@ -168,6 +176,9 @@ export function ToolStepRow({
   running,
   hasDetail,
   time,
+  state = "idle",
+  bar,
+  enter = false,
   children,
 }: {
   icon: string;
@@ -181,6 +192,12 @@ export function ToolStepRow({
   /** Optional timing chip (live counter while running, frozen once done) shown at the row's
    *  right, before the status glyph. Omitted on disk transcripts / when the pref is off. */
   time?: ReactNode;
+  /** What the step is doing (see {@link StepState}). */
+  state?: StepState;
+  /** The Instrument layout's time bar (where the step sits on its run's time axis). */
+  bar?: ReactNode;
+  /** It arrived live: fade it in ("Smooth streaming"). */
+  enter?: boolean;
   children: ReactNode;
 }) {
   // An error is NOT auto-expanded and NOT reddened — it's flagged only by the small alert
@@ -189,7 +206,7 @@ export function ToolStepRow({
   const toggle = hasDetail ? () => setOpen((o) => !o) : undefined;
 
   return (
-    <div className="cv-step">
+    <div className="cv-step" data-state={state} data-enter={enter ? "" : undefined}>
       <div
         className="cv-step-h"
         onClick={toggle}
@@ -221,6 +238,7 @@ export function ToolStepRow({
           );
         })()}
         <SummaryBadge summary={summary} />
+        {bar}
         <span className="cv-step-end">
           {time}
           {running ? (
@@ -265,6 +283,20 @@ function RunningToolTime({ session, toolUseId }: { session: string; toolUseId: s
   );
 }
 
+/** How long a step has been waiting on the user's permission, live (the Soft and Instrument
+ *  layouts show it in amber with a pause mark; Classic keeps its running dot). */
+function WaitTime({ session, toolUseId }: { session: string; toolUseId: string }) {
+  const wait = usePermissionWait(session, toolUseId);
+  const now = useNow(1000);
+  if (!wait) return null;
+  return (
+    <span className="cv-step-wait wf-mono">
+      <i aria-hidden="true" />
+      {fmtDuration(Math.floor(Math.max(0, now - wait.from) / 1000) * 1000)}
+    </span>
+  );
+}
+
 /**
  * A step in the LIVE thread: subscribes to its own result + the session's busy flag.
  * `active` marks a step that belongs to the actively streaming turn; only then may a
@@ -294,6 +326,11 @@ export function LiveToolStep({
     : undefined;
   const running = active && !result && (state?.busy ?? false);
   const isError = result?.isError ?? false;
+  const layout = useLayout();
+  const enter = useEnterFlag(session);
+  // Waiting on the user's permission: the request is pending for THIS tool call.
+  const waiting = usePendingPermission(session, step.id) != null && !result;
+  const stepState: StepState = isError ? "err" : waiting ? "wait" : running ? "run" : result ? "ok" : "idle";
   const fd = useFlightdeckLabelContext(step, joined?.content);
   const summary = stepSummary(
     step.name,
@@ -303,7 +340,9 @@ export function LiveToolStep({
   );
   // Timing chip: live counter while running, frozen value once the result lands. Gated on
   // the pref; nothing for a resultless past step (no result, not running → unknown).
-  const time = !showToolTime ? null : running ? (
+  const time = waiting && layout !== "classic" ? (
+    <WaitTime session={session} toolUseId={step.id} />
+  ) : !showToolTime ? null : running ? (
     <RunningToolTime session={session} toolUseId={step.id} />
   ) : frozen != null ? (
     <span className="cv-step-time wf-mono">{fmtDuration(frozen)}</span>
@@ -318,6 +357,9 @@ export function LiveToolStep({
       running={running}
       hasDetail={hasDetailFor(step.name, step.input, joined)}
       time={time}
+      state={stepState}
+      enter={enter}
+      bar={layout === "instrument" ? <StepBar session={session} toolUseId={step.id} active={active} /> : null}
     >
       <ToolDetail name={step.name} input={step.input} result={joined} />
     </ToolStepRow>
@@ -345,6 +387,7 @@ export function StaticToolStep({ step, result }: { step: ToolStep; result: StepR
       isError={isError}
       running={false}
       hasDetail={hasDetailFor(step.name, step.input, result)}
+      state={isError ? "err" : result ? "ok" : "idle"}
     >
       <ToolDetail name={step.name} input={step.input} result={result} />
     </ToolStepRow>
@@ -359,6 +402,8 @@ export function ToolSection({
   title,
   errored,
   live,
+  state,
+  enter = false,
   children,
 }: {
   title: string;
@@ -366,6 +411,10 @@ export function ToolSection({
   /** True while this is the actively-running trailing run of the live turn: the section
    *  stays expanded so steps appear live (spinner → result), then collapses on settle. */
   live?: boolean;
+  /** What the run is doing, stamped as `data-state` (the Instrument rail draws it). */
+  state?: "run" | "wait" | "done";
+  /** It arrived live: fade it in ("Smooth streaming"). */
+  enter?: boolean;
   children: ReactNode;
 }) {
   // Expanded only while actively running (`live`); collapses once the run settles. An error
@@ -378,9 +427,11 @@ export function ToolSection({
   // Open/close as a movement rather than a cut — including the automatic collapse on settle,
   // which used to make the run's rows vanish under a chevron that merely rotated.
   const { mounted, expanded, settling } = useCollapseAnim(open);
+  // Rows mounting with the section arrive with it; rows shown by opening it later were there.
+  const mounting = useMountingRender();
 
   return (
-    <div className="cv-steps">
+    <div className="cv-steps" data-state={state} data-enter={enter ? "" : undefined}>
       <button
         type="button"
         className="cv-steps-h"
@@ -400,7 +451,9 @@ export function ToolSection({
           data-open={expanded ? "1" : undefined}
           data-settling={settling ? "1" : undefined}
         >
-          <div className="cv-steps-b">{children}</div>
+          <div className="cv-steps-b">
+            <QuietMount quietOnMount={!mounting}>{children}</QuietMount>
+          </div>
         </div>
       ) : null}
     </div>
@@ -422,6 +475,7 @@ export function ClaudeWorkBlock({
   foldConv,
   foldKey,
   jumpAnchors,
+  stepIds,
 }: {
   count: number;
   /** The count whose growth means work LANDED in the block (the pulse), when it differs from
@@ -441,8 +495,12 @@ export function ClaudeWorkBlock({
    *  fold key) so a jump to one of those messages can find the block and open it — a closed
    *  block does not mount its children, so the card itself is not in the DOM to be found. */
   jumpAnchors?: string[];
+  /** The tool_use ids folded inside: the Instrument layout draws one tick per step in the header. */
+  stepIds?: readonly string[];
 }) {
   const persisted = Boolean(foldConv && foldKey);
+  const layout = useLayout();
+  const enter = useEnterFlag(foldConv ?? "");
   const anchored = persisted && !!jumpAnchors?.length;
   // Hooks run unconditionally (persisted or not); we just pick which state drives the UI.
   const storeOpen = useWorkFold((s) =>
@@ -458,6 +516,8 @@ export function ClaudeWorkBlock({
     ? () => toggleStore(foldConv!, foldKey!)
     : () => setLocalOpen((o) => !o);
   const { mounted, expanded, settling } = useCollapseAnim(open);
+  // Work mounting with the block arrives with it; work shown by opening it later was there.
+  const mounting = useMountingRender();
   // Landing signal. In clean output the work flies UP into this block, so the block
   // acknowledges the arrival — otherwise you see an item leave and never learn where it went.
   // The count itself still increments at take-off (when the fold rule moves); only the pulse
@@ -478,6 +538,9 @@ export function ClaudeWorkBlock({
     <div
       className="cv-work"
       hidden={hidden}
+      // The step count, drawn as the fold's node on the Instrument rail.
+      data-count={count}
+      data-enter={enter ? "" : undefined}
       data-jump-anchors={anchored ? jumpAnchors!.join(" ") : undefined}
       data-fold-key={anchored ? foldKey : undefined}
       // Lets the find bar open, for real, the fold holding the hit it closes on.
@@ -494,6 +557,7 @@ export function ClaudeWorkBlock({
       >
         <Ico key={land} name="spark" className="sm cv-work-ico" />
         <span className="cv-work-t">{label}</span>
+        {layout === "instrument" && foldConv && stepIds?.length ? <WorkTicks session={foldConv} ids={stepIds} /> : null}
         <span className="cv-work-chev" data-open={open ? "1" : undefined}>
           <Ico name="chev" className="sm" />
         </span>
@@ -504,7 +568,9 @@ export function ClaudeWorkBlock({
           data-open={expanded ? "1" : undefined}
           data-settling={settling ? "1" : undefined}
         >
-          <div className="cv-work-b">{children}</div>
+          <div className="cv-work-b">
+            <QuietMount quietOnMount={!mounting}>{children}</QuietMount>
+          </div>
         </div>
       ) : null}
     </div>

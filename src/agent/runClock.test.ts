@@ -26,6 +26,7 @@ describe("runClock", () => {
   it("times a plain prompt from the Enter to its answer", () => {
     const c = plainRun(EMPTY_RUN_CLOCK, 1000, "tr_1", 7000);
     expect(runFooterFor(c, "tr_1")).toEqual({
+      startedAt: 1000,
       mainMs: 6000,
       totalMs: 6000,
       backgroundSince: null,
@@ -77,6 +78,7 @@ describe("runClock", () => {
 
     expect(runFooterFor(c, "tr_2")).toBe("hidden");
     expect(runFooterFor(c, "tr_3")).toEqual({
+      startedAt: 0,
       mainMs: 6900,
       totalMs: 46400,
       backgroundSince: null,

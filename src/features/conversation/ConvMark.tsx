@@ -92,6 +92,13 @@ export function ConvMark({ session, className }: { session: string; className?: 
   return <BackendMark kind={useIsCodex(session) ? "codex" : "claude"} className={className} />;
 }
 
+/** The bare backend mark (no tile) that signs an answer in the Soft and Instrument layouts —
+ *  next to its duration once the turn is done. */
+export function ConvSignature({ session }: { session: string }) {
+  const isCodex = useRowIsCodex(session);
+  return <span className="cv-sig" data-codex={isCodex ? "" : undefined}>{isCodex ? <CodexMark /> : <ClaudeMark />}</span>;
+}
+
 /** The assistant-response avatar, backend-aware. Claude keeps its coral disc + Claude
  *  mark; Codex gets a NEUTRAL (monochrome) disc + OpenAI mark — the OpenAI logo is black &
  *  white, and a coral tile would misread as Anthropic branding (Alexandre's call). */

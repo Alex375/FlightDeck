@@ -1,0 +1,438 @@
+/*
+ * Thread LAYOUTS — Settings → Display → Thread → "Layout" (`threadLayout`, stamped as
+ * `data-layout` on `.cv-thread`). Classic is the base stylesheet (conductor-conversation.css)
+ * untouched; this file only adds Soft and Instrument on top. The Markdown keeps its own mode
+ * (conductor-markdown-modes.css): nothing here styles `.md-body`'s content.
+ *
+ * Rail geometry (Instrument): the thread column is indented by --rail-pad; the rail is a 1px
+ * line at --rail-x; a node of width W centred on it sits at left: calc(var(--rail-at) - W/2)
+ * from the item's own left edge (every rail item starts at the column's left edge).
+ * Nodes are drawn only on the main thread's own items (child combinators), never inside a
+ * fold's body or a sub-agent transcript.
+ */
+
+/* A reply's text block: a block formatting context, so setting its height while it opens (see
+   SmoothMarkdown) never changes how its margins collapse. */
+.cv-smd { display:flow-root; }
+/* The live turn's kept room (useStickToBottom sizes it — its SLACK — with a negative margin
+   cancelling the thread's gap; without an inline style it takes no space at all). */
+.cv-slack { display:none; flex:0 0 auto; pointer-events:none; }
+.cv-slack[style] { display:block; }
+
+/* Shared bits the Classic layout never shows. */
+.cv-sig { display:none; }
+.cv-step-wait { display:inline-flex; align-items:center; gap:5px; font-size:10.5px; color:var(--wf-att); }
+.cv-step-wait > i { width:2px; height:8px; border-left:2px solid var(--wf-att); border-right:2px solid var(--wf-att); padding-left:2px; }
+@keyframes cv-hatch { to { background-position:8px 0; } }
+
+/* ═══════════════ MOTION (every layout) — "Smooth streaming" ═══════════════
+   What arrives live fades and glides in (data-enter is only set on elements that mounted after
+   the thread settled, and only with the pref on — opening a conversation animates nothing). */
+@keyframes cv-enter { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+@keyframes cv-enter-right { from { opacity:0; transform:translateX(16px); } to { opacity:1; transform:none; } }
+@keyframes cv-tick-in { from { transform:scaleY(0); opacity:0; } to { transform:none; opacity:1; } }
+/* `backwards`, never `both`: a fill that outlived the animation would pin opacity/transform and
+   override the clean-output exit (which fades and lifts the same element into the fold). */
+.cv-thread [data-enter] { animation:cv-enter .34s cubic-bezier(.22, .8, .24, 1) backwards; }
+/* Tools write themselves in, left to right, quickly: a step row, a run of steps, the fold. The
+   thread's rise (useStickToBottom) carries the vertical part, so no height animation here. */
+@keyframes cv-wipe { from { clip-path:inset(-2px 100% -2px -2px); opacity:.35; } to { clip-path:inset(-2px -2px -2px -2px); opacity:1; } }
+.cv-thread .cv-step[data-enter],
+.cv-thread .cv-steps[data-enter],
+.cv-thread .cv-work[data-enter] { animation:cv-wipe .22s cubic-bezier(.3, .7, .2, 1) backwards; }
+.cv-thread .cv-steps[data-enter] .cv-step[data-enter] { animation-delay:.08s; }
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-user[data-enter],
+.cv-thread[data-layout="soft"] .cv-inj[data-enter] { animation-name:cv-enter-right; }
+/* the Instrument measures move continuously between their ticks (bars 4×/s, trace 1×/s) */
+.cv-wf-bar, .cv-wf-wait { transition:left .25s linear, width .25s linear; }
+.cv-trace > i { transition:left 1s linear, width 1s linear; }
+.cv-work-ticks > i[data-new] { transform-origin:bottom; animation:cv-tick-in .45s cubic-bezier(.22, .8, .24, 1) .2s backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .cv-thread [data-enter], .cv-work-ticks > i[data-new] { animation:none; }
+  .cv-wf-bar, .cv-wf-wait, .cv-trace > i { transition:none; }
+}
+/* The Soft step shimmer: a 200% texture moved by one period (-200%) per loop — seamless. Its
+   own name: keyframe names are global, and the activity line's (conductor-conversation.css)
+   is a different sweep. */
+@keyframes cv-step-shimmer { to { background-position:-200% 0; } }
+
+/* ═══════════════════════════════ SOFT ═══════════════════════════════ */
+.cv-thread[data-layout="soft"] > .cv-thread-inner { --cv-row-gap:16px; }
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-day { justify-content:center; text-transform:capitalize; }
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-day .wf-line { display:none; }
+/* no avatars: who speaks is said by the side and the shape */
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-msg > .wf-avatar { display:none; }
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-msg.cv-ai > .cv-aibody { padding-top:0; }
+/* your messages: right-aligned bubbles, as wide as their text, a new exchange starts here */
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-user { justify-content:flex-start; margin-top:18px; }
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-user .cv-bubble {
+  flex:0 1 auto; max-width:min(80%, 680px); background:#23232c; border:1px solid transparent;
+  border-radius:18px 18px 5px 18px; padding:10px 15px; color:var(--wf-tx-hi); box-shadow:inset 0 1px 0 #ffffff09;
+}
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-user.is-queued .cv-bubble {
+  background:transparent; border:1px dashed color-mix(in srgb, var(--wf-wait) 55%, transparent); color:var(--wf-tx);
+}
+.cv-thread[data-layout="soft"] > .cv-thread-inner > .cv-user .cv-msg-actions { left:auto; right:2px; }
+/* a message sent while Claude works: the same bubble, smaller, at its place in the answer */
+.cv-thread[data-layout="soft"] .cv-inj {
+  align-self:flex-end; max-width:min(72%, 560px); margin:2px 0; padding:0; border:0; background:transparent;
+  border-radius:0; display:flex; flex-direction:column; align-items:flex-end; gap:5px;
+}
+.cv-thread[data-layout="soft"] .cv-inj-body {
+  order:1; background:#1d1d25; border:1px solid transparent; border-radius:15px 15px 4px 15px; padding:8px 13px;
+  color:var(--wf-tx-hi); font-size:13px; line-height:1.5;
+}
+.cv-thread[data-layout="soft"] .cv-inj[data-pending] .cv-inj-body {
+  background:transparent; border-color:color-mix(in srgb, var(--wf-wait) 55%, transparent); border-style:dashed; color:var(--wf-tx);
+}
+.cv-thread[data-layout="soft"] .cv-inj-tag {
+  order:2; margin-right:4px; font-size:11px; font-weight:500; letter-spacing:0; text-transform:none; color:var(--wf-tx-lo);
+}
+.cv-thread[data-layout="soft"] .cv-inj[data-pending] .cv-inj-tag { color:var(--wf-wait); }
+/* the folded work: a pill whose chevron stays by its words */
+.cv-thread[data-layout="soft"] .cv-work-h {
+  width:fit-content; max-width:100%; padding:4px 13px 4px 8px; border-radius:99px; background:var(--wf-panel); border:1px solid var(--wf-line);
+}
+.cv-thread[data-layout="soft"] .cv-work-h:hover { background:var(--wf-panel-2); border-color:var(--wf-line-2); }
+.cv-thread[data-layout="soft"] .cv-work-t { flex:0 1 auto; }
+.cv-thread[data-layout="soft"] .cv-work-chev { margin-left:2px; }
+.cv-thread[data-layout="soft"] .cv-work-b { margin-left:13px; padding-left:16px; border-left:2px solid var(--wf-line); }
+.cv-thread[data-layout="soft"] .cv-steps-h { width:fit-content; max-width:100%; }
+.cv-thread[data-layout="soft"] .cv-steps-t { flex:0 1 auto; }
+.cv-thread[data-layout="soft"] .cv-steps-chev { margin-left:2px; }
+/* steps say their state in the words, not in a dot */
+.cv-thread[data-layout="soft"] .cv-step-run,
+.cv-thread[data-layout="soft"] .cv-step-okico { display:none; }
+.cv-thread[data-layout="soft"] .cv-step[data-state="run"] .cv-step-t {
+  background:linear-gradient(90deg, var(--wf-tx-hi) 0%, var(--wf-tx-hi) 35%, #fff 50%, var(--wf-tx-hi) 65%, var(--wf-tx-hi) 100%);
+  background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:cv-step-shimmer 2s linear infinite;
+}
+.cv-thread[data-layout="soft"] .cv-step[data-state="run"] .cv-step-time { color:var(--wf-accent); }
+.cv-thread[data-layout="soft"] .cv-step[data-state="wait"] .cv-step-t { color:var(--wf-att); }
+/* the mark signs each answer, next to its duration */
+.cv-thread[data-layout="soft"] .cv-turnmeta { align-items:center; gap:8px; padding:0 0 6px; opacity:1; font-family:inherit; font-size:11.5px; }
+.cv-thread[data-layout="soft"] .cv-turnmeta > .wf-ico { display:none; }
+.cv-thread[data-layout="soft"] .cv-sig { display:inline-grid; place-items:center; color:var(--wf-accent); }
+.cv-thread[data-layout="soft"] .cv-sig[data-codex] { color:var(--wf-tx-hi); }
+.cv-thread[data-layout="soft"] .cv-sig svg { width:16px; height:16px; }
+/* a permission request: one card, its answer inside */
+.cv-thread[data-layout="soft"] .cv-ask-turn {
+  gap:12px; padding:14px 16px 12px; border-radius:14px;
+  border:1px solid color-mix(in srgb, var(--wf-att) 30%, var(--wf-line));
+  background:linear-gradient(180deg, color-mix(in srgb, var(--wf-att) 7%, var(--wf-panel)), var(--wf-panel) 70%);
+}
+.cv-thread[data-layout="soft"] .cv-ask-turn > .wf-ask { border:0; background:transparent; padding:0; }
+.cv-thread[data-layout="soft"] .cv-ask-turn .wf-ask-h { font-size:13px; letter-spacing:0; text-transform:none; color:var(--wf-tx-hi); }
+.cv-thread[data-layout="soft"] .cv-ask-turn .wf-ask-h .wf-ico { color:var(--wf-att); }
+.cv-thread[data-layout="soft"] .cv-ask-turn > .wf-row { padding-top:10px; border-top:1px solid var(--wf-line); }
+/* a settings change: a quiet pill */
+.cv-thread[data-layout="soft"] .cv-ctlchange { width:fit-content; padding:4px 12px; border-radius:99px; background:var(--wf-panel); border:1px solid var(--wf-line); }
+
+/* ═════════════════════════════ INSTRUMENT ═════════════════════════════ */
+.cv-thread[data-layout="instrument"] { --rail-pad:44px; --rail-x:17px; --rail-at:calc(var(--rail-x) + .5px - var(--rail-pad)); }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner { position:relative; padding-left:var(--rail-pad); }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner::before {
+  content:""; position:absolute; left:var(--rail-x); top:4px; bottom:24px; width:1px; background:var(--wf-line-2);
+}
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-msg > .wf-avatar { display:none; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-msg.cv-ai > .cv-aibody { padding-top:0; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-day { position:relative; text-transform:uppercase; letter-spacing:.09em; font-weight:600; font-size:10.5px; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-day .wf-line { display:none; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-day::before {
+  content:""; position:absolute; left:calc(var(--rail-at) - 6px); top:50%; width:12px; height:1px; background:var(--wf-line-2);
+}
+/* you: a coral point (and a hollow dashed one while Claude has not read it) */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-user::before,
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-inj::before,
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-motion > .cv-motion-in > .cv-inj::before {
+  content:""; position:absolute; left:calc(var(--rail-at) - 5px); top:14px; width:10px; height:10px; box-sizing:border-box;
+  border-radius:50%; background:var(--wf-accent); box-shadow:0 0 0 4px var(--wf-bg); z-index:1;
+}
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-user.is-queued::before,
+.cv-thread[data-layout="instrument"] .cv-inj[data-pending]::before { background:var(--wf-bg); border:1.5px dashed var(--wf-wait); }
+.cv-thread[data-layout="instrument"] .cv-inj { position:relative; border-left-color:transparent; }
+/* the folded work: its step count is the node, one tick per step in the header */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-work { position:relative; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-work::before {
+  content:attr(data-count); position:absolute; left:calc(var(--rail-at) - 11px); top:2px; width:22px; height:22px; box-sizing:border-box;
+  border-radius:5px; background:var(--wf-panel-2); border:1px solid var(--wf-line-2); color:var(--wf-tx-hi);
+  font:600 11px/20px var(--wf-sans); text-align:center; font-variant-numeric:tabular-nums; box-shadow:0 0 0 4px var(--wf-bg); z-index:1;
+}
+.cv-thread[data-layout="instrument"] .cv-work-h { width:fit-content; max-width:100%; }
+.cv-thread[data-layout="instrument"] .cv-work-t { flex:0 1 auto; }
+.cv-thread[data-layout="instrument"] .cv-work-chev { margin-left:4px; }
+.cv-work-ticks { display:inline-flex; align-items:flex-end; gap:2px; height:14px; margin-left:4px; }
+.cv-work-ticks > i { display:block; width:3px; border-radius:1px; background:#6b6b78; }
+.cv-thread[data-layout="instrument"] .cv-work-b {
+  margin:6px 0 2px; padding:10px 12px; border:1px solid var(--wf-line); border-radius:10px; background:var(--wf-panel);
+}
+/* a run of steps on the rail: a small square — hatched while it runs, amber while it waits on you, hollow once done */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-steps,
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-motion > .cv-motion-in > .cv-steps { position:relative; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-steps::before,
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-motion > .cv-motion-in > .cv-steps::before {
+  content:""; position:absolute; left:calc(var(--rail-at) - 5px); top:9px; width:10px; height:10px; box-sizing:border-box;
+  border-radius:2px; border:1.5px solid var(--wf-tx-lo); background:var(--wf-bg); box-shadow:0 0 0 4px var(--wf-bg); z-index:1;
+}
+.cv-thread[data-layout="instrument"] .cv-steps[data-state="run"]::before {
+  border-color:var(--wf-accent);
+  background-image:linear-gradient(-45deg, var(--wf-accent) 25%, transparent 25%, transparent 50%, var(--wf-accent) 50%, var(--wf-accent) 75%, transparent 75%);
+  background-size:5px 5px; animation:cv-hatch .6s linear infinite;
+}
+.cv-thread[data-layout="instrument"] .cv-steps[data-state="wait"]::before {
+  border-color:var(--wf-att);
+  background-image:linear-gradient(-45deg, var(--wf-att) 25%, transparent 25%, transparent 50%, var(--wf-att) 50%, var(--wf-att) 75%, transparent 75%);
+  background-size:5px 5px;
+}
+.cv-thread[data-layout="instrument"] .cv-steps-h { width:fit-content; max-width:100%; }
+.cv-thread[data-layout="instrument"] .cv-steps-t { flex:0 1 auto; }
+.cv-thread[data-layout="instrument"] .cv-steps-chev { margin-left:4px; }
+.cv-thread[data-layout="instrument"] .cv-steps-b { margin:6px 0 2px; padding:4px; border:1px solid var(--wf-line); border-radius:10px; background:var(--wf-panel); }
+/* each step: a bar on its run's time axis (where it started, how long it took) */
+.cv-thread[data-layout="instrument"] .cv-step-run,
+.cv-thread[data-layout="instrument"] .cv-step-okico { display:none; }
+.cv-thread[data-layout="instrument"] .cv-step[data-state="run"] .cv-step-time { color:var(--wf-accent); }
+.cv-wf {
+  position:relative; flex:none; width:150px; height:10px; margin-left:auto;
+  background-image:linear-gradient(90deg, var(--wf-line) 1px, transparent 1px); background-size:25% 100%; border-right:1px solid var(--wf-line);
+}
+.cv-wf + .cv-step-end { margin-left:10px; min-width:46px; justify-content:flex-end; }
+.cv-wf-bar { position:absolute; top:3px; height:4px; min-width:2px; border-radius:1px; background:#8a8a96; overflow:hidden; }
+.cv-wf-bar[data-run] {
+  background-color:var(--wf-accent);
+  background-image:linear-gradient(-45deg, rgba(0,0,0,.35) 25%, transparent 25%, transparent 50%, rgba(0,0,0,.35) 50%, rgba(0,0,0,.35) 75%, transparent 75%);
+  background-size:8px 8px; animation:cv-hatch .5s linear infinite;
+}
+.cv-wf-wait, .cv-trace-wait {
+  background-color:var(--wf-att);
+  background-image:linear-gradient(-45deg, rgba(0,0,0,.45) 25%, transparent 25%, transparent 50%, rgba(0,0,0,.45) 50%, rgba(0,0,0,.45) 75%, transparent 75%);
+  background-size:6px 6px;
+}
+.cv-wf-wait { position:absolute; top:0; bottom:0; }
+.cv-step[data-state="err"] .cv-wf-bar { background:var(--wf-err); }
+/* waiting on you: an amber diamond, the rail dotted amber while it waits */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-ask-turn { position:relative; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai > .cv-aibody > .cv-ask-turn::before {
+  content:""; position:absolute; left:calc(var(--rail-at) - 5px); top:16px; width:10px; height:10px; transform:rotate(45deg);
+  background:var(--wf-att); box-shadow:0 0 0 4px var(--wf-bg); z-index:1;
+}
+/* the request and its answer in one card, amber-edged */
+.cv-thread[data-layout="instrument"] .cv-ask-turn {
+  flex-direction:row; align-items:center; gap:16px; padding:12px 14px; border-radius:10px;
+  border:1px solid color-mix(in srgb, var(--wf-att) 28%, var(--wf-line)); border-left:2px solid var(--wf-att);
+  background:color-mix(in srgb, var(--wf-att) 6%, var(--wf-panel));
+}
+.cv-thread[data-layout="instrument"] .cv-ask-turn > .wf-ask { flex:1; min-width:0; border:0; background:transparent; padding:0; }
+.cv-thread[data-layout="instrument"] .cv-ask-turn .wf-ask-h { letter-spacing:0; text-transform:none; font-size:12.5px; }
+.cv-thread[data-layout="instrument"] .cv-ask-turn > .wf-row { flex:none; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai:has(> .cv-aibody > .cv-ask-turn)::before {
+  content:""; position:absolute; left:calc(var(--rail-at) - 1px); top:-12px; bottom:-12px; width:2px;
+  background:repeating-linear-gradient(180deg, var(--wf-att) 0 3px, transparent 3px 6px);
+}
+/* the answer being written: the rail is solid coral along it */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-ai[data-live]::before {
+  content:""; position:absolute; left:calc(var(--rail-at) - 1px); top:-12px; bottom:-12px; width:2px; background:var(--wf-accent); opacity:.85;
+}
+/* Claude: the activity orb leads the rail while it works … */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-activity { display:flex; position:relative; gap:12px; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-activity:has(> .wf-orb)::before {
+  content:""; position:absolute; left:calc(var(--rail-at) - 14px); top:50%; margin-top:-14px; width:28px; height:28px; box-sizing:border-box;
+  border-radius:50%; background:var(--wf-bg); border:1px solid color-mix(in srgb, var(--wf-accent) 55%, var(--wf-line-2)); box-shadow:0 0 0 4px var(--wf-bg);
+}
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-activity > .wf-orb { position:absolute; left:calc(var(--rail-at) - 10px); top:50%; margin-top:-10px; }
+/* … and the mark signs the end of the turn, with its trace and its duration */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-turnmeta { position:relative; align-items:center; gap:10px; padding:2px 0 8px; opacity:1; font-family:inherit; font-size:11px; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-turnmeta > .wf-ico { display:none; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-turnmeta > .cv-sig {
+  display:grid; place-items:center; position:absolute; left:calc(var(--rail-at) - 14px); top:50%; margin-top:-17px; width:28px; height:28px; box-sizing:border-box;
+  border-radius:50%; background:var(--wf-bg); border:1px solid var(--wf-line-2); box-shadow:0 0 0 4px var(--wf-bg); color:var(--wf-accent);
+}
+.cv-thread[data-layout="instrument"] .cv-sig[data-codex] { color:var(--wf-tx-hi); }
+.cv-thread[data-layout="instrument"] .cv-sig svg { width:13px; height:13px; }
+/* the turn's trace: where its time went */
+.cv-trace-tip { display:inline-flex; align-items:center; flex:1 1 auto; min-width:90px; max-width:320px; }
+.cv-trace { position:relative; display:block; width:100%; height:6px; border-radius:1px; background:var(--wf-panel-2); }
+.cv-trace > i { position:absolute; top:0; bottom:0; box-shadow:inset -1px 0 0 var(--wf-bg); }
+.cv-trace-model { background:color-mix(in srgb, var(--wf-accent) 50%, var(--wf-panel-3)); }
+.cv-trace-tool { background:#9a9aa6; }
+.cv-trace[data-live]::after { content:""; position:absolute; right:-1px; top:-3px; bottom:-3px; width:1px; background:var(--wf-tx-hi); }
+/* a compaction cuts the rail */
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-compactsep { position:relative; z-index:2; background:var(--wf-bg); padding:8px 0; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-compactsep::before,
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-compactsep::after {
+  content:""; position:absolute; left:calc(var(--rail-at) - 7px); width:14px; height:1px; background:var(--wf-line-2);
+}
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-compactsep::before { top:0; }
+.cv-thread[data-layout="instrument"] > .cv-thread-inner > .cv-compactsep::after { bottom:0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cv-wf-bar[data-run], .cv-thread[data-layout="instrument"] .cv-steps[data-state="run"]::before,
+  .cv-thread[data-layout="soft"] .cv-step[data-state="run"] .cv-step-t { animation:none; }
+}
+
+/* ═══════════════ CARDS — Soft & Instrument ═══════════════
+   The thread's cards (sub-agent, workflow, agent messages, artifacts, TOSSE actions, task
+   notes) restyled — same elements, new look. A card is a quiet surface; its icon sits in a
+   tile on the left; its kind reads as a small overline above what it is about; its figures
+   follow on one line. Status keeps its dot (still — no pulsing), the running state is a tint.
+   Soft: rounded, layered, sans. Instrument: square-ish, hairline, monospaced figures. */
+
+/* ── shared geometry: the header of a tool card as tile · overline · title · status ── */
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) {
+  display:grid; grid-template-columns:30px max-content minmax(0, 1fr) auto; grid-template-rows:auto auto;
+  column-gap:10px; row-gap:1px; align-items:center; padding:11px 12px;
+}
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) > .wf-ico:first-child {
+  grid-column:1; grid-row:1 / span 2; width:30px; height:30px; padding:7.5px; box-sizing:border-box;
+  border-radius:9px; background:var(--wf-panel-3); color:var(--wf-tx-hi); align-self:center;
+}
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) > .cv-tool-t {
+  grid-column:2; grid-row:1; font-size:10px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--wf-tx-lo);
+}
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) > .cv-tool-m {
+  grid-column:2 / span 2; grid-row:2; font-size:13px; font-weight:500; color:var(--wf-tx-hi);
+}
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) > .cv-tool-m + :not(:last-child) {
+  grid-column:3; grid-row:1; justify-self:start;
+}
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) > :last-child:not(.cv-tool-m) {
+  grid-column:4; grid-row:1 / span 2; align-self:center; margin-left:0 !important; gap:8px;
+}
+/* The figures line sits under the title, aligned with it. */
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool > .cv-tool-h + [class*="subStats"] {
+  gap:0; margin-top:-7px; padding:0 12px 11px 52px; font-size:11px; color:var(--wf-tx-lo);
+}
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool > .cv-tool-h + [class*="subStats"] > span + span::before {
+  content:"·"; margin:0 7px; opacity:.5;
+}
+/* Status: still, never pulsing. */
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) :is(.cv-tool, .cv-agentmsg) .wf-dot { animation:none; }
+.cv-thread:is([data-layout="soft"], [data-layout="instrument"]) .cv-tool-b { border-top-color:color-mix(in srgb, var(--wf-tx-hi) 6%, transparent); }
+
+/* ── SOFT: layered rounded surfaces ── */
+.cv-thread[data-layout="soft"] :is(.cv-tool, .cv-agentmsg, .cv-art, .cv-tosseact, .cv-tasknote) {
+  border:1px solid color-mix(in srgb, var(--wf-tx-hi) 7%, transparent);
+  border-radius:14px;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--wf-panel-2) 82%, transparent), color-mix(in srgb, var(--wf-panel) 70%, transparent));
+  box-shadow:inset 0 1px 0 color-mix(in srgb, #fff 3.5%, transparent), 0 12px 28px -24px #000;
+}
+.cv-thread[data-layout="soft"] .cv-tool { overflow:hidden; }
+.cv-thread[data-layout="soft"] .cv-tool-b { background:color-mix(in srgb, var(--wf-bg-2) 70%, transparent); }
+.cv-thread[data-layout="soft"] .cv-tool-h[role="button"] { transition:background .14s ease; }
+.cv-thread[data-layout="soft"] .cv-tool-h[role="button"]:hover { background:color-mix(in srgb, var(--wf-tx-hi) 3%, transparent); }
+/* Running: a green tint on the edge and the tile, nothing that blinks. */
+.cv-thread[data-layout="soft"] .cv-tool:has(> .cv-tool-h .wf-dot.run) { border-color:color-mix(in srgb, var(--wf-run) 26%, transparent); }
+.cv-thread[data-layout="soft"] .cv-tool:has(> .cv-tool-h .wf-dot.run) > .cv-tool-h > .wf-ico:first-child { background:var(--wf-run-bg); color:var(--wf-run); }
+.cv-thread[data-layout="soft"] .cv-tool:has(> .cv-tool-h .wf-dot.err) { border-color:color-mix(in srgb, var(--wf-err) 30%, transparent); }
+/* Tiles of the artifact / TOSSE cards: the same soft tile. */
+.cv-thread[data-layout="soft"] :is(.cv-art-tile, .cv-tosseact-tile) { width:30px; height:30px; border:0; border-radius:9px; background:var(--wf-panel-3); }
+.cv-thread[data-layout="soft"] :is(.cv-art, .cv-tosseact) { gap:10px; padding:11px 12px; }
+.cv-thread[data-layout="soft"] :is(.cv-art, .cv-tosseact)[data-open]:hover { background:linear-gradient(180deg, var(--wf-panel-3), var(--wf-panel-2)); border-color:color-mix(in srgb, var(--wf-tx-hi) 12%, transparent); }
+.cv-thread[data-layout="soft"] :is(.cv-art-title, .cv-tosseact-title) { font-size:13px; font-weight:500; }
+/* Agent message: the sender as an overline, a teal edge for "from another agent". */
+.cv-thread[data-layout="soft"] .cv-agentmsg { padding:10px 14px 11px; gap:6px; box-shadow:inset 2px 0 0 color-mix(in srgb, var(--wf-msg) 70%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 3.5%, transparent), 0 12px 28px -24px #000; }
+.cv-thread[data-layout="soft"] .cv-agentmsg-h { font-size:11px; }
+.cv-thread[data-layout="soft"] .cv-agentmsg-sent { border-radius:12px; }
+/* Task note: the status edge stays, on the soft surface. */
+.cv-thread[data-layout="soft"] .cv-tasknote { border-left-width:1px; padding:11px 14px; }
+.cv-thread[data-layout="soft"] .cv-tasknote.is-ok { box-shadow:inset 2px 0 0 color-mix(in srgb, var(--wf-run) 60%, transparent), 0 12px 28px -24px #000; }
+.cv-thread[data-layout="soft"] .cv-tasknote.is-err { box-shadow:inset 2px 0 0 color-mix(in srgb, var(--wf-err) 60%, transparent), 0 12px 28px -24px #000; }
+.cv-thread[data-layout="soft"] .cv-tasknote.is-warn { box-shadow:inset 2px 0 0 color-mix(in srgb, var(--wf-wait) 60%, transparent), 0 12px 28px -24px #000; }
+.cv-thread[data-layout="soft"] .cv-tasknote-status { border-radius:999px; text-transform:none; letter-spacing:0; font-size:10.5px; }
+.cv-thread[data-layout="soft"] [class*="subType"] { padding:3px 8px; border:0; background:color-mix(in srgb, var(--wf-tx-hi) 7%, transparent); }
+.cv-thread[data-layout="soft"] .cv-tool > .cv-tool-h + [class*="subStats"] { font-family:inherit; font-variant-numeric:tabular-nums; }
+
+/* ── INSTRUMENT: flat panels, hairlines, mono figures ── */
+.cv-thread[data-layout="instrument"] :is(.cv-tool, .cv-agentmsg, .cv-art, .cv-tosseact, .cv-tasknote) {
+  border:1px solid var(--wf-line); border-radius:6px; background:var(--wf-panel); box-shadow:none;
+}
+.cv-thread[data-layout="instrument"] .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) { grid-template-columns:26px max-content minmax(0, 1fr) auto; padding:9px 11px; }
+.cv-thread[data-layout="instrument"] .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) > .wf-ico:first-child {
+  width:26px; height:26px; padding:6px; border-radius:4px; background:var(--wf-bg-2); border:1px solid var(--wf-line); color:var(--wf-tx);
+}
+.cv-thread[data-layout="instrument"] .cv-tool-h:has(> .cv-tool-t + .cv-tool-m) > .cv-tool-t { font-family:var(--wf-mono); font-size:9.5px; letter-spacing:.08em; }
+.cv-thread[data-layout="instrument"] .cv-tool > .cv-tool-h + [class*="subStats"] { padding:0 11px 9px 48px; font-family:var(--wf-mono); font-size:10.5px; }
+.cv-thread[data-layout="instrument"] .cv-tool:has(> .cv-tool-h .wf-dot.run) { box-shadow:inset 2px 0 0 var(--wf-run); }
+.cv-thread[data-layout="instrument"] .cv-tool:has(> .cv-tool-h .wf-dot.err) { box-shadow:inset 2px 0 0 var(--wf-err); }
+.cv-thread[data-layout="instrument"] :is(.cv-art-tile, .cv-tosseact-tile) { width:26px; height:26px; border-radius:4px; background:var(--wf-bg-2); }
+.cv-thread[data-layout="instrument"] :is(.cv-art, .cv-tosseact) { gap:10px; padding:9px 11px; }
+.cv-thread[data-layout="instrument"] .cv-agentmsg { border-radius:6px; box-shadow:inset 2px 0 0 var(--wf-msg); }
+.cv-thread[data-layout="instrument"] .cv-tasknote { border-radius:6px; }
+.cv-thread[data-layout="instrument"] [class*="subType"] { border-radius:3px; font-family:var(--wf-mono); }
+
+/* ═══════════════ DOSSIER — sub-agent & workflow cards (Soft & Instrument) ═══════════════
+   A quiet mission file: a faintly tinted band (kind + state on a small overline, the title
+   beneath), and — only while it runs — one line saying what it does now (a workflow: one square
+   per agent). The figures (model, tokens, tools) live in the unfolded part. Violet = a
+   sub-agent, teal = a workflow. Nothing moves but the small orb. */
+.cv-dossier { --dossier-hue:#9a86ff; --dossier-ink:color-mix(in srgb, #b6a7f4 70%, var(--wf-tx-lo)); min-width:0; overflow:hidden; border:1px solid var(--wf-line); background:var(--wf-panel); }
+.cv-dossier[data-kind="workflow"] { --dossier-hue:#5fd0b8; --dossier-ink:color-mix(in srgb, #7fd3c4 70%, var(--wf-tx-lo)); }
+.cv-dossier-band { position:relative; padding:9px 12px 10px; cursor:pointer; }
+.cv-dossier-eyebrow { display:flex; align-items:center; gap:6px; min-width:0; font:600 9.5px/1.2 var(--wf-mono); letter-spacing:.08em; text-transform:uppercase; color:var(--wf-tx-xlo); white-space:nowrap; }
+.cv-dossier-eyebrow > .wf-ico { width:11px; height:11px; color:var(--dossier-ink); }
+.cv-dossier-type { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--dossier-ink); }
+.cv-dossier-type::before { content:"·"; margin-right:6px; color:var(--wf-tx-xlo); }
+.cv-dossier-state { margin-left:auto; flex:none; display:inline-flex; align-items:center; gap:5px; letter-spacing:.04em; color:var(--wf-tx-lo); font-variant-numeric:tabular-nums; }
+.cv-dossier-state .wf-ico { width:11px; height:11px; }
+.cv-dossier[data-state="run"] .cv-dossier-state { color:color-mix(in srgb, var(--wf-run) 80%, var(--wf-tx-lo)); }
+.cv-dossier[data-state="done"] .cv-dossier-state .wf-ico { color:color-mix(in srgb, var(--wf-run) 75%, var(--wf-tx-lo)); }
+.cv-dossier[data-state="err"] .cv-dossier-state { color:var(--wf-err); }
+.cv-dossier-title { display:flex; align-items:center; gap:8px; margin-top:4px; min-width:0; }
+.cv-dossier-name { flex:1; min-width:0; color:var(--wf-tx-hi); font-size:13.5px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cv-dossier-chev { flex:none; color:var(--wf-tx-xlo); transition:transform .18s ease, color .14s ease; }
+.cv-dossier[data-open] .cv-dossier-chev { transform:rotate(180deg); }
+.cv-dossier-band:hover .cv-dossier-chev { color:var(--wf-tx); }
+/* the band is a button for the keyboard too (Tab, then Enter / Space): its focus ring sits inside
+   the card, which clips what overflows it */
+.cv-dossier-band:focus-visible { outline:2px solid color-mix(in srgb, var(--wf-accent) 70%, transparent); outline-offset:-2px; }
+.cv-dossier-band:focus-visible .cv-dossier-chev { color:var(--wf-tx); }
+.cv-dossier[data-kind="workflow"] .cv-dossier-band:hover .cv-dossier-chev { transform:translateX(2px); }
+.cv-dossier-now { display:flex; align-items:center; gap:8px; min-width:0; padding:7px 12px 8px; border-top:1px solid var(--wf-line); font-size:12px; color:var(--wf-tx); }
+.cv-dossier-now-a { flex:none; color:var(--wf-tx-xlo); }
+.cv-dossier-now-t { min-width:0; }
+/* a workflow's tally when it carries a problem: failed agents or an unreadable journal (err),
+   agents that left no result or a run a resume took over (warn) — the text alone is toned */
+.cv-dossier-now[data-tone="err"] { color:var(--wf-err); }
+.cv-dossier-now[data-tone="warn"] { color:var(--wf-warn); }
+/* A workflow's agents: one square each, a gap between phases. */
+.cv-dossier-agents { display:flex; flex-wrap:wrap; align-items:center; gap:3px; padding:8px 12px 9px; border-top:1px solid var(--wf-line); }
+.cv-dossier-agents > i { width:8px; height:8px; border-radius:2px; background:var(--wf-panel-3); }
+.cv-dossier-agents > i[data-s="done"] { background:color-mix(in srgb, var(--wf-run) 45%, var(--wf-panel-3)); }
+.cv-dossier-agents > i[data-s="run"] { background:var(--wf-run); }
+.cv-dossier-agents > i[data-s="err"] { background:var(--wf-err); }
+.cv-dossier-agents > i[data-s="queued"] { background:transparent; box-shadow:inset 0 0 0 1px var(--wf-line-2); }
+.cv-dossier-agents > i[data-break] { margin-left:7px; }
+/* the last snapshot of a journal that can no longer be read: dimmed, never passed off as live */
+.cv-dossier-agents[data-stale] { opacity:.45; }
+.cv-dossier-body { border-top:1px solid var(--wf-line); background:var(--wf-bg-2); padding:12px 14px; min-width:0; }
+.cv-dossier-figs { display:flex; flex-wrap:wrap; margin-top:12px; padding-top:9px; border-top:1px solid var(--wf-line); font-size:11px; color:var(--wf-tx-lo); font-variant-numeric:tabular-nums; }
+.cv-dossier-figs > span + span::before { content:"·"; margin:0 7px; opacity:.5; }
+
+/* Soft: rounded, the band barely tinted by the card's kind. */
+.cv-thread[data-layout="soft"] .cv-dossier { border-radius:12px; border-color:color-mix(in srgb, var(--wf-tx-hi) 6%, transparent); background:color-mix(in srgb, var(--wf-panel) 70%, transparent); }
+.cv-thread[data-layout="soft"] .cv-dossier-band { background:linear-gradient(180deg, color-mix(in srgb, var(--dossier-hue) 4%, transparent), transparent); }
+.cv-thread[data-layout="soft"] .cv-dossier-band:hover { background:linear-gradient(180deg, color-mix(in srgb, var(--dossier-hue) 7%, transparent), transparent); }
+.cv-thread[data-layout="soft"] .cv-dossier :is(.cv-dossier-now, .cv-dossier-agents, .cv-dossier-body, .cv-dossier-figs) { border-color:color-mix(in srgb, var(--wf-tx-hi) 5%, transparent); }
+
+/* Instrument: square-edged, flat, the kind as a faint hairline on the band's left. */
+.cv-thread[data-layout="instrument"] .cv-dossier { border-radius:6px; }
+.cv-thread[data-layout="instrument"] .cv-dossier-band { box-shadow:inset 2px 0 0 color-mix(in srgb, var(--dossier-hue) 40%, transparent); }
+.cv-thread[data-layout="instrument"] .cv-dossier-band:hover { background:var(--wf-panel-2); }
+.cv-thread[data-layout="instrument"] .cv-dossier-name { font-size:13px; }
+.cv-thread[data-layout="instrument"] .cv-dossier-now { font-family:var(--wf-mono); font-size:11px; }
+.cv-thread[data-layout="instrument"] .cv-dossier-agents > i { border-radius:1px; }
+.cv-thread[data-layout="instrument"] .cv-dossier-figs { font-family:var(--wf-mono); font-size:10.5px; }
+
+/* ═══════════════ END OF A RUN (every layout) ═══════════════
+   The activity line closes instead of vanishing: its height (and the gap above it) shrink to
+   nothing, so the thread settles in one glide. The composer's status band ("Ready for review",
+   "Waiting for your reply"…) opens the same way instead of popping in. */
+.cv-activity-shell { display:grid; grid-template-rows:1fr; transition:grid-template-rows .28s var(--cv-exit-ease), margin-top .28s var(--cv-exit-ease), opacity .18s ease; }
+.cv-activity-shell > * { min-height:0; overflow:hidden; }
+.cv-activity-shell[data-leaving] { grid-template-rows:0fr; margin-top:calc(-1 * var(--cv-row-gap, 20px)); opacity:0; }
+.cv-sband { animation:cv-sband-open .3s var(--cv-exit-ease) backwards; overflow:hidden; }
+@keyframes cv-sband-open { from { height:0; opacity:0; } }
+@media (prefers-reduced-motion: reduce) {
+  .cv-activity-shell { transition:none; }
+  .cv-sband { animation:none; }
+}

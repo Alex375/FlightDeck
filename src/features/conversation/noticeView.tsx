@@ -157,7 +157,7 @@ function TaskEndLine({
   const [open, setOpen] = useState(false);
   return (
     <div className={styles.taskFailed}>
-      <div className={styles.controlChange}>
+      <div className={styles.controlChange + " cv-ctlchange"}>
         <Ico name={icon} className={"sm " + iconClass} />
         <span>
           {heading}
@@ -210,7 +210,7 @@ function CompactSeparator({ detail }: { detail: Record<string, JsonValue> | null
   const explain =
     "Earlier messages were summarized to free up context. They stay visible here, but the model now works from that summary.";
   return (
-    <div className={styles.compactSep} role="separator" aria-label="Conversation compacted">
+    <div className={styles.compactSep + " cv-compactsep"} role="separator" aria-label="Conversation compacted">
       <div className={styles.compactSepRule}>
         <Tooltip content={explain} label={explain} className={styles.compactSepLabel}>
           <Ico name="layers" className="sm" />
@@ -255,7 +255,7 @@ export function NoticeBlock({ subtype, detail }: { subtype: string; detail: Json
 
   if (subtype === "control_change") {
     return (
-      <div className={styles.controlChange}>
+      <div className={styles.controlChange + " cv-ctlchange"}>
         <Ico name={get("icon") ?? "spark"} className="sm" />
         <span>
           {get("control")}: <b>{get("from")}</b> → <b>{get("to")}</b>
@@ -271,7 +271,7 @@ export function NoticeBlock({ subtype, detail }: { subtype: string; detail: Json
   // than to the user. Same subtle inline treatment as `control_change`.
   if (subtype === "interrupted" || subtype === "command_output") {
     return (
-      <div className={styles.controlChange}>
+      <div className={styles.controlChange + " cv-ctlchange"}>
         <Ico name={subtype === "interrupted" ? "stop" : "term"} className="sm" />
         <span>{get("message")}</span>
       </div>
@@ -282,7 +282,7 @@ export function NoticeBlock({ subtype, detail }: { subtype: string; detail: Json
   // model took over, a link to learn more). Not an error: the turn carried on.
   if (subtype === "model_refusal_fallback") {
     return (
-      <div className={styles.controlChange}>
+      <div className={styles.controlChange + " cv-ctlchange"}>
         <Ico name="alert" className="sm" />
         <span>
           <LinkText text={get("message") ?? ""} />
@@ -302,7 +302,7 @@ export function NoticeBlock({ subtype, detail }: { subtype: string; detail: Json
     const run = linkRunOf(subtype, d);
     const events = run && run.events.length > 1 ? linkEventLines(run) : null;
     const line = (
-      <div className={styles.controlChange}>
+      <div className={styles.controlChange + " cv-ctlchange"}>
         <Ico name="globe" className="sm" />
         <span>{get("message")}</span>
       </div>

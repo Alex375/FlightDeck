@@ -15,6 +15,7 @@ import { useAgentWake, useSubAgentPrompt, useSubThread } from "../../store/conve
 import { Ico } from "../../ui/kit";
 import { SubAgentTranscript } from "./SubAgentTranscript";
 import { LiveSubThread } from "./LiveSubThread";
+import { QuietMount } from "./smoothReveal";
 import { useConvMachineId, useConvStreaming } from "./ConvMark";
 import { fileReadErrorText } from "./remoteRead";
 import { resolveTranscriptSource } from "./transcriptSource";
@@ -239,7 +240,11 @@ export function TranscriptPopover({
             <Ico name="x" className="sm" />
           </button>
         </div>
-        <div className={styles.body} ref={bodyRef}>{body}</div>
+        <div className={styles.body} ref={bodyRef}>
+          {/* What it opens on was already there: a live tail shows as far as it has got (see
+              QuietMount); what streams in afterwards arrives live. */}
+          <QuietMount>{body}</QuietMount>
+        </div>
       </div>
     </div>,
     document.body,
