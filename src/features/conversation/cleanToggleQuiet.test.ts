@@ -131,19 +131,19 @@ describe("switching clean output mid-run", () => {
     expect(newestShown()).toBe(true);
     expect(entering()).toEqual([]);
     const inner = container.querySelector(".cv-thread-inner");
-    expect(inner?.getAttribute(THREAD_EPOCH_ATTR)).toBe("clean:classic");
+    expect(inner?.getAttribute(THREAD_EPOCH_ATTR)).toBe("clean:soft");
 
     // Off: the merged rounds split again, the injected messages return to their own rows.
     setClean(false);
     expect(container.querySelector(".cv-thread-inner")).toBe(inner);
-    expect(inner?.getAttribute(THREAD_EPOCH_ATTR)).toBe("raw:classic");
+    expect(inner?.getAttribute(THREAD_EPOCH_ATTR)).toBe("raw:soft");
     expect(container.textContent).toContain(INJECTED);
     expect(entering()).toEqual([]);
     expect(newestShown()).toBe(true);
 
     // And back on.
     setClean(true);
-    expect(inner?.getAttribute(THREAD_EPOCH_ATTR)).toBe("clean:classic");
+    expect(inner?.getAttribute(THREAD_EPOCH_ATTR)).toBe("clean:soft");
     expect(entering()).toEqual([]);
     expect(newestShown()).toBe(true);
   });
