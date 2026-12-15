@@ -1,0 +1,232 @@
+/* The Claude Extensions panel (ExtensionsInventory.tsx). Motion is part of the design: every state
+   change (a switch, a fold, the detail, a plugin page) animates in place — React keeps the
+   nodes, CSS carries the transition. */
+.root{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0}
+.sp{flex:1}
+.tools{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--wf-line)}
+.search{flex:0 0 340px;display:flex;align-items:center;gap:8px;background:var(--wf-bg-2);border:1px solid var(--wf-line);border-radius:9px;padding:7px 10px;color:var(--wf-tx-lo)}
+.search:focus-within{border-color:var(--wf-line-2)}
+.search input{background:none;border:0;outline:0;flex:1;color:var(--wf-tx-hi);font:inherit;font-size:13px}
+.n{opacity:.65;font-variant-numeric:tabular-nums}
+.attDot{width:6px;height:6px;border-radius:50%;background:var(--wf-att);display:inline-block;flex:0 0 6px}
+.btn{padding:6px 12px;border-radius:8px;border:1px solid var(--wf-line-2);color:var(--wf-tx-hi);font-size:12.5px;background:none;cursor:pointer;white-space:nowrap}
+.btn:hover:not(:disabled){border-color:var(--wf-tx-lo)}
+.btn:disabled{opacity:.5;cursor:default}
+.pri{background:var(--wf-accent);border-color:var(--wf-accent);color:#fff}
+.link{background:none;border:0;color:var(--wf-wait);cursor:pointer;padding:0;font:inherit}
+.errors{padding:8px 18px 0;display:flex;flex-direction:column;gap:6px}
+.error{color:var(--wf-err);background:var(--wf-err-bg);border-radius:8px;padding:7px 10px;font-size:12.5px}
+.banner{margin:10px 18px 0;padding:9px 12px;border-radius:10px;background:var(--wf-panel-2);border:1px solid var(--wf-line);color:var(--wf-tx);font-size:12.5px}
+.main{flex:1;display:flex;min-height:0}
+
+/* rail */
+.rail{width:226px;flex:0 0 226px;padding:16px 12px;border-right:1px solid var(--wf-line);display:flex;flex-direction:column;gap:2px;background:var(--wf-bg-2)}
+.rl{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;color:var(--wf-tx);text-align:left;background:none;border:0;cursor:pointer;white-space:nowrap;font:inherit;font-size:13px;transition:background .18s,color .18s}
+.rl:hover{background:var(--wf-panel-2)}
+.rlOn{background:var(--wf-panel-3);color:var(--wf-tx-hi)}
+.c{margin-left:auto;color:var(--wf-tx-lo);font-size:12px;font-variant-numeric:tabular-nums}
+
+/* list */
+.list{flex:1;overflow:auto;padding:0 28px 48px;min-width:0}
+.fade{animation:fadeUp .22s ease both}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.empty{padding:40px 20px;text-align:center;color:var(--wf-tx-lo)}
+.grp{margin-top:26px}
+.gh{display:flex;align-items:baseline;gap:10px;padding:6px 4px 12px;cursor:pointer;user-select:none;border-radius:8px}
+.gh:hover .gt{color:var(--wf-tx-hi)}
+.car{width:12px;height:12px;flex:0 0 12px;fill:none;stroke:var(--wf-tx-lo);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .22s cubic-bezier(.32,.72,0,1)}
+.gh{align-items:center}
+.open>.gh .car,.open>.pgh .car{transform:rotate(90deg)}
+.gt{color:var(--wf-tx);font-weight:600;font-size:11.5px;letter-spacing:.07em;text-transform:uppercase;transition:color .15s}
+.gs{color:var(--wf-tx-lo);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.gc{order:2;color:var(--wf-tx-hi);font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;background:var(--wf-panel-3);border-radius:999px;padding:0 8px;line-height:19px}
+.gt{order:1}.gs{order:3}
+.card{background:var(--wf-bg-2);border:1px solid var(--wf-line);border-radius:14px;overflow:hidden}
+/* folding: 0fr ↔ 1fr so the height animates; the inner box must be allowed to shrink */
+.fold{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .28s cubic-bezier(.32,.72,0,1),opacity .2s ease}
+.foldOpen{grid-template-rows:1fr;opacity:1}
+.foldIn{min-height:0;min-width:0;overflow:hidden}
+
+/* rows */
+.row{display:flex;align-items:center;gap:14px;padding:14px 18px;border-top:1px solid var(--wf-line);cursor:pointer;transition:background .15s ease,box-shadow .2s ease}
+.card .row:first-child,.foldIn>.row:first-child{border-top:0}
+.row:hover{background:var(--wf-panel-2)}
+.sel{background:var(--wf-panel-3);box-shadow:inset 3px 0 0 var(--wf-accent)}
+.rm{flex:1;min-width:0}
+.rn{color:var(--wf-tx-hi);font-weight:550;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .25s ease}
+.rd{margin-top:3px;color:var(--wf-tx-lo);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .25s ease}
+.dim .rn{color:var(--wf-tx-lo)}
+.dim .rd{opacity:.65}
+.dim .lg{opacity:.5}
+.sep{margin:0 5px;opacity:.6}
+.cmd{font-family:var(--wf-mono);font-size:11.5px;color:var(--wf-tx)}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--wf-panel-3);color:var(--wf-tx);white-space:nowrap}
+.upd{margin-left:8px;font-size:10.5px;padding:1px 7px;border-radius:999px;background:var(--wf-wait-bg);color:var(--wf-wait);font-weight:500}
+.chev{color:var(--wf-tx-lo);font-size:18px;width:20px;flex:0 0 20px;text-align:center}
+.lg{width:30px;height:30px;border-radius:8px;flex:0 0 30px;display:grid;place-items:center;background:var(--wf-panel-3);color:var(--wf-tx);overflow:hidden;transition:opacity .25s}
+.lg svg,.lg :global(.wf-svc-mark){width:17px;height:17px}
+.lg img{width:20px;height:20px;object-fit:contain;border-radius:4px}
+.claude{color:var(--wf-accent)}
+.lgBig{width:44px;height:44px;flex:0 0 44px;border-radius:11px}
+.lgBig svg,.lgBig :global(.wf-svc-mark){width:24px;height:24px}
+.lgBig img{width:28px;height:28px}
+.stw{display:inline-flex;align-items:center;gap:6px}
+.sd{width:7px;height:7px;border-radius:50%;flex:0 0 7px;background:currentColor;transition:background .25s,border-color .25s}
+.sdHollow{background:transparent;border:1.5px solid currentColor;width:6px;height:6px}
+.good{color:var(--wf-run)}.warn{color:var(--wf-att)}.bad{color:var(--wf-err)}.mutedTone{color:var(--wf-tx-lo)}
+
+/* plugin groups inside a section */
+.pg{border-top:1px solid var(--wf-line)}
+.pg:first-child{border-top:0}
+.pgh{display:flex;align-items:center;gap:12px;padding:13px 18px;cursor:pointer}
+.pgh:hover{background:var(--wf-panel-2)}
+.pgn{color:var(--wf-tx-hi);font-weight:600;white-space:nowrap;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sum{font-size:12px;color:var(--wf-tx-lo);white-space:nowrap;flex:0 1 auto;min-width:0;overflow:hidden;display:inline-flex;align-items:center;gap:8px}
+.pgh>.lg,.pgh>.car,.pgh>.openp,.pgh>.cells,.pgh>.managed,.pgh>.trail{flex-shrink:0}
+.pgh>.sp{min-width:0}
+.pg .foldIn{background:var(--wf-bg)}
+.pg .foldIn .row{padding-left:58px}
+.openp{width:28px;height:28px;display:grid;place-items:center;color:var(--wf-tx-lo);border:1px solid var(--wf-line-2);border-radius:7px;padding:0;background:none;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+.openp svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.openp:hover{color:var(--wf-tx-hi);border-color:var(--wf-tx-lo)}
+
+
+/* detail */
+.detail{width:0;flex:0 0 auto;border-left:1px solid transparent;background:var(--wf-panel);overflow:hidden;transition:width .3s cubic-bezier(.32,.72,0,1),border-color .3s}
+.detailOpen{width:min(500px,40%);border-left-color:var(--wf-line)}
+.dw{height:100%;overflow:auto;min-width:400px}
+/* The detail takes the room: the rows drop the tool count it already shows. */
+.withDetail .list .pill{display:none}
+.swap{animation:swapIn .22s ease both}
+@keyframes swapIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.dwi{padding:24px 28px 48px}
+.dh{display:flex;align-items:flex-start;gap:10px}
+.dht{flex:1;min-width:0}
+.dn{color:var(--wf-tx-hi);font-size:16px;font-weight:650;word-break:break-word}
+.osub{color:var(--wf-tx-lo);font-size:12px;margin-top:4px}
+.ib{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--wf-tx-lo);background:none;border:0;cursor:pointer}
+.ib:hover{background:var(--wf-panel-3);color:var(--wf-tx-hi)}
+.sec{margin-top:24px}
+.sec h4{margin:0 0 8px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--wf-tx-lo);font-weight:600}
+.h4sub{text-transform:none;letter-spacing:0;font-weight:400}
+.hint{font-size:11.5px;color:var(--wf-tx-lo);margin-top:8px}
+.eff{font-size:12.5px;color:var(--wf-tx)}
+.eff b{color:var(--wf-tx-hi)}
+.muted{color:var(--wf-tx-lo);font-size:12.5px;margin-top:8px}
+.acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.desc{color:var(--wf-tx);font-size:12.5px;line-height:1.55;margin:16px 0 0}
+.md{margin-top:16px;border-top:1px solid var(--wf-line);padding-top:4px;font-size:13px}
+.docPath{margin-top:14px;font-family:var(--wf-mono);font-size:11px;color:var(--wf-tx-xlo);word-break:break-all}
+
+/* tools by category */
+.tcat{margin-top:12px}
+.tch{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.tct{color:var(--wf-tx-hi);font-weight:600;font-size:12.5px;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;flex:0 0 auto}
+.tct::before{content:"";width:7px;height:7px;border-radius:50%}
+.cat_ro::before{background:var(--wf-run)}.cat_rw::before{background:var(--wf-wait)}.cat_d::before{background:var(--wf-err)}
+.tcn{font-size:11px;color:var(--wf-tx-lo);background:var(--wf-panel-3);border-radius:999px;padding:1px 7px}
+.tcs{font-size:11.5px;color:var(--wf-tx-lo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tcl{font-size:11px;color:var(--wf-tx-lo)}
+.tl{display:flex;flex-direction:column;border:1px solid var(--wf-line);border-radius:10px;overflow:hidden}
+.tlr{display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--wf-line);font-size:12px}
+.tlr:first-child{border-top:0}
+.tlr code{font-family:var(--wf-mono);font-size:11.5px;color:var(--wf-tx-hi);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pseg{display:flex;font-size:11px;border-radius:6px;overflow:hidden;border:1px solid var(--wf-line-2);flex:0 0 auto}
+.pseg button{font:inherit;font-size:11px;padding:2px 8px;color:var(--wf-tx-lo);background:none;border:0;cursor:pointer;transition:background .18s,color .18s}
+.pseg button+button{border-left:1px solid var(--wf-line-2)}
+.pseg button:disabled{cursor:default;opacity:.45}
+.p_allow.pOn{background:var(--wf-run-bg);color:var(--wf-run)}
+.p_ask.pOn{background:var(--wf-panel-3);color:var(--wf-tx-hi)}
+.p_deny.pOn{background:var(--wf-err-bg);color:var(--wf-err)}
+.psegInherited .pOn{opacity:.75}
+
+/* a plugin's page */
+.ppage{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.enterRight{animation:enterRight .28s cubic-bezier(.32,.72,0,1) both}
+@keyframes enterRight{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+.pph{padding:14px 22px 16px;border-bottom:1px solid var(--wf-line)}
+.back{font:inherit;font-size:12px;color:var(--wf-tx-lo);margin-bottom:12px;background:none;border:0;cursor:pointer;padding:0}
+.back:hover{color:var(--wf-tx-hi)}
+.pphm{display:flex;align-items:center;gap:14px}
+.ppn{color:var(--wf-tx-hi);font-size:18px;font-weight:650}
+.ppd{color:var(--wf-tx);font-size:12.5px;margin-top:6px;max-width:720px}
+.ppb{flex:1;display:flex;min-height:0}
+.ppl{width:56%;flex:0 0 56%;overflow:auto;padding:0 18px 30px;border-right:1px solid var(--wf-line)}
+.ppr{flex:1;overflow:auto;min-width:0}
+.pps{margin-top:18px}
+/* Section names of a plugin's page: real headings, pinned under the column headers so a long
+   list always says which section it is in. */
+.pps h4.secHead{position:sticky;top:42px;z-index:1;display:flex;align-items:center;gap:9px;margin:0 -18px;padding:12px 18px 10px;background:var(--wf-panel);color:var(--wf-tx-hi);font-size:15px;font-weight:650;letter-spacing:0;text-transform:none}
+.pps h4.secHead :global(.wf-ico){color:var(--wf-accent)}
+
+@media (prefers-reduced-motion: reduce){
+  .fade,.swap,.enterRight{animation:none}
+  .fold,.detail,.car,.row,.rn,.rd{transition:none}
+}
+
+/* ---- the level matrix: one check per level, under column headers ---------------- */
+.trail{width:20px;flex:0 0 20px}
+.colhead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:14px;box-sizing:border-box;height:42px;padding:6px 47px 0 28px;margin:0 -28px;background:var(--wf-panel);box-shadow:0 1px 0 var(--wf-line)}
+.colLabels{display:inline-flex;flex:0 0 auto}
+.colLabel{flex:0 0 auto;text-align:center;font-size:11px;font-weight:500;color:var(--wf-tx-lo);white-space:nowrap}
+.cells{display:inline-flex;flex:0 0 auto}
+.cell{width:100px;height:30px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:pointer}
+.cell:disabled{cursor:default}
+.check{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--wf-line-2);transition:background .22s ease,border-color .22s ease,transform .18s ease}
+.check svg{width:11px;height:11px;fill:none;stroke:var(--wf-bg);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:0;transform:scale(.6);transition:opacity .2s ease,transform .2s ease}
+.cell:hover:not(:disabled) .check{border-color:var(--wf-tx-lo)}
+.on .check{background:var(--wf-run);border-color:var(--wf-run)}
+.on .check svg{opacity:1;transform:none}
+/* only a level that can't be changed is faded — not every check while one change is saving */
+.cell.locked .check{opacity:.45}
+.dim .pgn{color:var(--wf-tx-lo)}
+/* a level that flips: the circle fills (with a round ring) and the tick draws itself, or the
+   fill drains away — keyframes from the OLD state, delayed down the cascade */
+.check svg path{stroke-dasharray:12;stroke-dashoffset:0}
+.checkIn{animation:checkIn .34s cubic-bezier(.32,.72,0,1) both}
+.checkIn svg{animation:checkDraw .26s ease both;animation-delay:inherit}
+.checkOut{animation:checkOut .26s ease both}
+.checkOut svg{animation:checkFade .16s ease both;animation-delay:inherit}
+@keyframes checkIn{
+  0%{background:transparent;border-color:var(--wf-line-2);transform:scale(.82);box-shadow:0 0 0 0 transparent}
+  55%{transform:scale(1.1);box-shadow:0 0 0 5px color-mix(in srgb,var(--wf-run) 24%,transparent)}
+  100%{background:var(--wf-run);border-color:var(--wf-run);transform:scale(1);box-shadow:0 0 0 0 transparent}
+}
+@keyframes checkDraw{from{opacity:1;transform:none;stroke-dashoffset:12}to{opacity:1;transform:none;stroke-dashoffset:0}}
+@keyframes checkOut{
+  0%{background:var(--wf-run);border-color:var(--wf-run);transform:scale(1)}
+  45%{transform:scale(.86)}
+  100%{background:transparent;border-color:var(--wf-line-2);transform:scale(1)}
+}
+@keyframes checkFade{from{opacity:1}to{opacity:0}}
+.managed{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:11.5px;color:var(--wf-tx-lo);white-space:nowrap;flex:0 0 auto}
+.cellsWide{height:30px}
+/* the detail's labelled version */
+.seg3{display:inline-flex;border:1px solid var(--wf-line-2);border-radius:10px;overflow:hidden;background:var(--wf-bg-2)}
+.segBtn{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;font:inherit;font-size:12.5px;color:var(--wf-tx-lo);background:none;border:0;cursor:pointer;transition:background .2s,color .2s}
+.segBtn+.segBtn{border-left:1px solid var(--wf-line-2)}
+.segBtn .check{width:16px;height:16px}
+.segBtn .check svg{width:9px;height:9px}
+.segBtn.on{color:var(--wf-tx-hi);background:var(--wf-panel-2)}
+.segBtn:hover:not(:disabled){color:var(--wf-tx-hi)}
+.segBtn:disabled{cursor:default}
+.segBtn.locked{opacity:.55}
+/* filters: one segmented control */
+.filters{display:inline-flex;padding:2px;border:1px solid var(--wf-line);border-radius:9px;background:var(--wf-bg-2)}
+.filter{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 11px;border:0;border-radius:7px;background:none;color:var(--wf-tx-lo);font:inherit;font-size:12px;cursor:pointer;transition:background .18s,color .18s}
+.filter:hover{color:var(--wf-tx-hi)}
+.filterOn{background:var(--wf-panel-3);color:var(--wf-tx-hi)}
+.pgh{gap:14px}
+.lockIco{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.3}
+/* a plugin's page has no chevron column: that room goes to the names */
+.ppl .trail{display:none}
+/* the plugin page list has its own horizontal padding */
+.ppl .colhead{margin:0 -18px;padding-left:18px;padding-right:37px}
+@media (prefers-reduced-motion: reduce){.checkIn,.checkOut,.checkIn svg,.checkOut svg{animation:none}}
+/* counts: the number stands out */
+.count{display:inline-flex;align-items:baseline;gap:4px;padding:2px 9px;border-radius:999px;background:var(--wf-panel-3);color:var(--wf-tx);font-size:12px;white-space:nowrap;line-height:17px}
+.count b{color:var(--wf-tx-hi);font-weight:650;font-variant-numeric:tabular-nums}
+.counts{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow:hidden}
+.rd.counts{margin-top:6px}
+.ver{color:var(--wf-tx-lo);font-size:12px;white-space:nowrap}
+.secCount{color:var(--wf-tx-hi);font-weight:650;letter-spacing:0;background:var(--wf-panel-3);border-radius:999px;padding:0 8px;line-height:19px;font-size:11.5px}

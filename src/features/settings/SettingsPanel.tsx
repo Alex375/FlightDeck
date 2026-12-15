@@ -891,7 +891,7 @@ function ThreadPrefs() {
           <div className={styles.note}>
             How the conversation is laid out around the answers — your messages, the folded work,
             the steps, the turn's timing. The answers themselves follow the Markdown mode below.{" "}
-            <strong>Classic by default.</strong>
+            <strong>Soft by default.</strong>
           </div>
         </div>
         <ToggleRow

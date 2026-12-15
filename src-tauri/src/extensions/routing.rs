@@ -170,7 +170,9 @@ pub fn resolve_routing(
                 ExtScope::User => RoutingOrigin::User,
                 ExtScope::Project => RoutingOrigin::Project,
                 ExtScope::Local => RoutingOrigin::Local,
-                ExtScope::Plugin => RoutingOrigin::Plugin,
+                // An account-synced definition is managed elsewhere, like a plugin's (the
+                // scanner gives no agent this scope today: synced plugins' agents are Plugin).
+                ExtScope::Plugin | ExtScope::Account => RoutingOrigin::Plugin,
             },
             path: Some(agent.path.clone()),
             built_in,

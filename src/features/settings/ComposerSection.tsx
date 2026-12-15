@@ -106,6 +106,7 @@ export function ComposerSection({ embedded = false }: { embedded?: boolean }) {
 
 function Suggestions() {
   const on = useDisplay((s) => s.promptSuggestions);
+  const continueOn = useDisplay((s) => s.continueAfterStop);
   const set = useDisplay((s) => s.set);
   return (
     <SettingsGroup title="Suggestions" icon="spark">
@@ -123,6 +124,19 @@ function Suggestions() {
         checked={on}
         onChange={(v) => set({ promptSuggestions: v })}
         label="Suggest my next message"
+      />
+      <ToggleRow
+        title="Offer to continue after a stop"
+        hint={
+          <>
+            Once you stop a turn, the stop button becomes a play button: one click sends
+            “Continue”. It is there while the message box is empty; typing brings the send
+            button back.
+          </>
+        }
+        checked={continueOn}
+        onChange={(v) => set({ continueAfterStop: v })}
+        label="Offer to continue after a stop"
       />
     </SettingsGroup>
   );

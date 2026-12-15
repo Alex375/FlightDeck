@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { resolveCleanOutput } from "./display";
+import { migratePrefs, resolveCleanOutput } from "./display";
 
 /** The store reads localStorage ONCE, at module load — so each case has to boot a fresh
  *  copy of the module against the storage it wants to describe. */
@@ -58,8 +58,8 @@ describe("resolveCleanOutput — per-conversation tristate", () => {
 describe("thread layout", () => {
   afterEach(() => localStorage.clear());
 
-  it("is Classic on a fresh install", async () => {
-    expect((await bootWith(null)).threadLayout).toBe("classic");
+  it("is Soft on a fresh install", async () => {
+    expect((await bootWith(null)).threadLayout).toBe("soft");
   });
 
   // The regression this pins: the layout's validator ran while the module was initialising and
@@ -72,9 +72,59 @@ describe("thread layout", () => {
     expect(s.markdownMode).toBe("minimal");
   });
 
-  it("falls back to Classic for a layout this build does not know", async () => {
-    const s = await bootWith({ cleanOutput: true, threadLayout: "timeline-3d" });
-    expect(s.threadLayout).toBe("classic");
+  it("falls back to Soft for a layout this build does not know", async () => {
+    const s = await bootWith({ cleanOutput: true, threadLayout: "timeline-3d", v: 2 });
+    expect(s.threadLayout).toBe("soft");
     expect(s.cleanOutput).toBe(true);
+  });
+});
+
+/** The stored blob, as the next launch will read it. */
+function storedBlob(): Record<string, unknown> {
+  return JSON.parse(localStorage.getItem("tosse:display") ?? "null");
+}
+
+describe("revision 2 — every existing install moves onto Soft once", () => {
+  afterEach(() => localStorage.clear());
+
+  // v2.24.0 wrote the whole blob on any pref change, so most installs that updated through it
+  // carry an explicit "classic" — the very users the switch is for.
+  it("moves a stored Classic (blob without a revision) onto Soft", async () => {
+    const s = await bootWith({ cleanOutput: true, markdownMode: "minimal", threadLayout: "classic" });
+    expect(s.threadLayout).toBe("soft");
+    // …without trampling the rest of what the blob said.
+    expect(s.cleanOutput).toBe(true);
+    expect(s.markdownMode).toBe("minimal");
+  });
+
+  it("moves a blob from before the layout setting existed onto Soft", async () => {
+    expect((await bootWith({ cleanOutput: true })).threadLayout).toBe("soft");
+  });
+
+  it("keeps a user who picked Instrument on Instrument", async () => {
+    expect((await bootWith({ threadLayout: "instrument" })).threadLayout).toBe("instrument");
+  });
+
+  // What makes it one-shot: the migrated blob is written back at once, with its revision…
+  it("writes the migrated blob back with the current revision", async () => {
+    await bootWith({ cleanOutput: true, threadLayout: "classic" });
+    expect(storedBlob()).toMatchObject({ v: 2, threadLayout: "soft", cleanOutput: true });
+  });
+
+  // …so a user who goes back to Classic after the switch stays on Classic at every launch.
+  it("respects a Classic picked after the migration", async () => {
+    expect((await bootWith({ threadLayout: "classic", v: 2 })).threadLayout).toBe("classic");
+  });
+
+  it("stamps the revision on every save, and never leaks it into the state", async () => {
+    const s = await bootWith({ threadLayout: "classic", v: 2 });
+    expect("v" in s).toBe(false);
+    s.set({ cleanOutput: true });
+    expect(storedBlob()).toMatchObject({ v: 2, threadLayout: "classic", cleanOutput: true });
+  });
+
+  it("migratePrefs is a no-op on a blob already at revision 2", () => {
+    const prefs = { threadLayout: "classic" } as Parameters<typeof migratePrefs>[0];
+    expect(migratePrefs(prefs, 2)).toBe(prefs);
   });
 });

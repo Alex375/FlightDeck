@@ -15,7 +15,7 @@ import {
 import { useDisplay, resolveCleanOutput } from "../store/display";
 import { slotFor, useManualOrder } from "../store/manualOrder";
 import { useEditorStore } from "../features/editor/editorStore";
-import { useExtensionsUi } from "../features/extensions/extensionsUiStore";
+import { EXTENSIONS_NOT_STARTED, useExtensionsUi } from "../features/extensions/extensionsUiStore";
 import { useHistoryUi } from "../features/history/historyUiStore";
 import { useGlobalSearch } from "../features/search/globalSearchStore";
 import { seedFromSelection } from "../features/find/findQuery";
@@ -80,6 +80,11 @@ export function runAppAction(action: ShortcutAction, opts?: AppActionOptions): b
     }
     case "open-extensions":
       if (!conv) return false;
+      // Same rule as the composer chip, and said rather than a dead key.
+      if (!conv.handle) {
+        useAppErrors.getState().pushError("This conversation hasn't started", EXTENSIONS_NOT_STARTED);
+        return true;
+      }
       useExtensionsUi.getState().openManager({
         kind: "conversation",
         backend: conv.kind,

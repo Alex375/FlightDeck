@@ -5090,7 +5090,13 @@ export type ExtScope =
 /**
  * Provided by an installed plugin.
  */
-"plugin"
+"plugin" | 
+/**
+ * Added in the Claude app / on claude.ai and synced by the CLI into
+ * `~/.claude/plugins/synced/` or `~/.claude/skills/synced/`. Managed there: the
+ * CLI loads it, Flight Deck cannot uninstall it.
+ */
+"account"
 /**
  * The full configured picture for one repository, across all scopes.
  */
@@ -6204,7 +6210,13 @@ tool_info?: McpToolInfo[];
  * named "failed" reason. `None` for Claude servers and for Codex servers that started
  * fine.
  */
-failure_reason?: string | null }
+failure_reason?: string | null; 
+/**
+ * The icon the server itself declares (`serverInfo.icons`, MCP 2025-06): an `https:`
+ * URL or a `data:image/…` URI, nothing else. Most servers (and every claude.ai
+ * connector) declare none.
+ */
+icon?: string | null }
 /**
  * One tool of a live MCP server, as the session's `mcp_status` reports it. The hints are
  * SERVER-SUPPLIED (`annotations.readOnly` / `.destructive`): a connector can omit them or
@@ -6462,7 +6474,17 @@ latest_version: string | null;
  * What the plugin provides (scanned from its cache dir), regardless of
  * enabled state — so the UI can show "5 skills" even when toggled off.
  */
-skill_count: number; agent_count: number; command_count: number; mcp_count: number }
+skill_count: number; agent_count: number; command_count: number; mcp_count: number; 
+/**
+ * Who made it (`author.name` in its plugin.json) — the panel wears the Claude mark on
+ * Anthropic's own plugins.
+ */
+author?: string | null; 
+/**
+ * Absolute path of the icon its plugin.json declares (`"icon": "./assets/icon.png"`),
+ * confined to the plugin's folder and limited to image files. `None` when it has none.
+ */
+icon_path?: string | null }
 /**
  * One file's say on one plugin: `enabledPlugins[id]` in that settings file.
  */
@@ -7482,7 +7504,15 @@ export type SessionOverrides = { allow: string[]; ask: string[]; deny: string[];
 /**
  * Plugin id (`name@marketplace`) → on/off for this conversation.
  */
-enabled_plugins?: Partial<{ [key in string]: boolean }> }
+enabled_plugins?: Partial<{ [key in string]: boolean }>; 
+/**
+ * Skill name → `"off"`: the CLI's `skillOverrides` setting. VERIFIED on 2.1.346: it
+ * removes a project / user / claude.ai skill from the session (catalogue and
+ * invocation, after a `reload_plugins`), but has NO effect on a PLUGIN skill — those
+ * are turned off with a `Skill(<plugin>:<skill>)` deny rule instead (Claude can no
+ * longer use it; the user can still type its `/` command).
+ */
+skill_overrides?: Partial<{ [key in string]: string }> }
 /**
  * A `can_use_tool` permission prompt awaiting a decision.
  */

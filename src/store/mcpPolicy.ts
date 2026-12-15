@@ -38,7 +38,13 @@ const EMPTY: PolicyData = { global: EMPTY_LEVEL, repos: {}, convs: {}, toolCache
 
 const level = (v: unknown): LevelPolicy => {
   const o = (v && typeof v === "object" ? v : {}) as Partial<LevelPolicy>;
-  return { tools: { ...(o.tools ?? {}) }, servers: { ...(o.servers ?? {}) }, plugins: { ...(o.plugins ?? {}) } };
+  return {
+    tools: { ...(o.tools ?? {}) },
+    servers: { ...(o.servers ?? {}) },
+    plugins: { ...(o.plugins ?? {}) },
+    skills: { ...(o.skills ?? {}) },
+    agents: { ...(o.agents ?? {}) },
+  };
 };
 
 function migrateLegacy(): Record<string, LevelPolicy> {
@@ -88,7 +94,11 @@ function save(d: PolicyData) {
 }
 
 const isEmptyLevel = (p: LevelPolicy) =>
-  !Object.keys(p.tools).length && !Object.keys(p.servers).length && !Object.keys(p.plugins).length;
+  !Object.keys(p.tools).length &&
+  !Object.keys(p.servers).length &&
+  !Object.keys(p.plugins).length &&
+  !Object.keys(p.skills ?? {}).length &&
+  !Object.keys(p.agents ?? {}).length;
 
 export const useMcpPolicy = create<PolicyData>(() => load());
 
@@ -110,6 +120,10 @@ export interface PolicyChanges {
   servers?: readonly { server: string; on: boolean | null }[];
   /** Plugin on/off; null drops the level's say. */
   plugins?: readonly { id: string; enabled: boolean | null }[];
+  /** Skill on/off (by the name the CLI lists); null drops the level's say. */
+  skills?: readonly { name: string; on: boolean | null }[];
+  /** Sub-agent on/off; null drops the level's say. */
+  agents?: readonly { name: string; on: boolean | null }[];
 }
 
 function withChanges(p: LevelPolicy, c: PolicyChanges): LevelPolicy {
@@ -126,6 +140,13 @@ function withChanges(p: LevelPolicy, c: PolicyChanges): LevelPolicy {
   for (const pl of c.plugins ?? []) {
     if (pl.enabled === null) delete next.plugins[pl.id];
     else next.plugins[pl.id] = pl.enabled;
+  }
+  for (const kind of ["skills", "agents"] as const) {
+    const map = (next[kind] ??= {});
+    for (const s of c[kind] ?? []) {
+      if (s.on === null) delete map[s.name];
+      else map[s.name] = s.on;
+    }
   }
   return next;
 }
@@ -217,7 +238,8 @@ async function applyPolicyChangeNow(target: PolicyTarget, changes: PolicyChanges
           (target.scope === "repository" && c.repoId === target.key) ||
           (target.scope === "conversation" && c.id === target.key)),
     );
-  const reloadPlugins = (changes.plugins?.length ?? 0) > 0;
+  // A plugin or skill change only bites after a plugin reload (the CLI re-reads its catalogue).
+  const reloadPlugins = (changes.plugins?.length ?? 0) > 0 || (changes.skills?.length ?? 0) > 0;
   if (target.scope === "conversation") {
     const c = convs[0];
     if (c) {

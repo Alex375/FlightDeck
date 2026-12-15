@@ -53,6 +53,10 @@ pub enum ExtScope {
     Local,
     /// Provided by an installed plugin.
     Plugin,
+    /// Added in the Claude app / on claude.ai and synced by the CLI into
+    /// `~/.claude/plugins/synced/` or `~/.claude/skills/synced/`. Managed there: the
+    /// CLI loads it, Flight Deck cannot uninstall it.
+    Account,
 }
 
 /// One MCP server visible to a repository, with its resolved enabled state. The
@@ -110,6 +114,14 @@ pub struct PluginInfo {
     pub agent_count: u32,
     pub command_count: u32,
     pub mcp_count: u32,
+    /// Who made it (`author.name` in its plugin.json) — the panel wears the Claude mark on
+    /// Anthropic's own plugins.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// Absolute path of the icon its plugin.json declares (`"icon": "./assets/icon.png"`),
+    /// confined to the plugin's folder and limited to image files. `None` when it has none.
+    #[serde(default)]
+    pub icon_path: Option<String>,
 }
 
 /// One marketplace registered with Claude Code (`~/.claude/plugins/known_marketplaces.json`),
@@ -359,6 +371,12 @@ struct PluginManifest {
     skills: Option<Value>,
     #[serde(default)]
     agents: Option<Value>,
+    /// `"Anthropic"` or `{ "name": "Anthropic", … }` — loose for the same reason as above.
+    #[serde(default)]
+    author: Option<Value>,
+    /// A path to the plugin's icon, relative to its folder.
+    #[serde(default)]
+    icon: Option<Value>,
     #[serde(default)]
     commands: Option<Value>,
 }
@@ -610,6 +628,9 @@ pub fn list_extensions(repo_path: &str) -> ExtensionsSnapshot {
             .and_then(|d| read_json(&d.join(".mcp.json")))
             .unwrap_or_default();
 
+        // Read before the literal below moves the manifest's fields out.
+        let author = manifest_author(&manifest);
+        let icon_path = dir.as_ref().and_then(|d| manifest_icon(d, &manifest));
         snap.plugins.push(PluginInfo {
             id: id.clone(),
             name: manifest
@@ -627,6 +648,8 @@ pub fn list_extensions(repo_path: &str) -> ExtensionsSnapshot {
             agent_count: agents.len() as u32,
             command_count,
             mcp_count: plugin_mcp.mcp_servers.len() as u32,
+            author,
+            icon_path,
         });
 
         // An enabled plugin contributes its skills/agents/mcp to what Claude sees.
@@ -640,9 +663,46 @@ pub fn list_extensions(repo_path: &str) -> ExtensionsSnapshot {
         }
     }
 
+    // --- Plugins synced from the Claude app / claude.ai. They are NOT in
+    // installed_plugins.json, yet the CLI loads every one of them (verified on 2.1.346:
+    // `reload_plugins` lists them as `<name>@synced`), so leaving them out hid their
+    // skills, sub-agents and MCP servers. Managed in the Claude app → always on here.
+    for sp in synced_plugins(&home.join(".claude/plugins/synced")) {
+        let id = sp.id();
+        let contents = plugin_dir_contents(&sp.dir, &sp.manifest, &id);
+        let command_count = contribution_dirs(&sp.dir, sp.manifest.commands.as_ref(), "commands", false)
+            .iter()
+            .map(|p| count_markdown(p))
+            .sum();
+        snap.plugins.push(PluginInfo {
+            id: id.clone(),
+            name: sp.name(),
+            marketplace: sp.marketplace.clone(),
+            version: sp.manifest.version.clone(),
+            description: sp.manifest.description.clone().or(sp.description.clone()),
+            enabled: true,
+            scope: ExtScope::Account,
+            update_available: false,
+            update_unproven: false,
+            latest_version: None,
+            skill_count: contents.skills.len() as u32,
+            agent_count: contents.agents.len() as u32,
+            command_count,
+            mcp_count: contents.mcp_servers.len() as u32,
+            author: manifest_author(&sp.manifest),
+            icon_path: manifest_icon(&sp.dir, &sp.manifest),
+        });
+        snap.skills.extend(contents.skills);
+        snap.agents.extend(contents.agents);
+        snap.mcp_servers.extend(contents.mcp_servers);
+    }
+
     // --- File-based skills/agents: user scope then project scope.
     snap.skills
         .extend(scan_skills(&home.join(".claude/skills"), ExtScope::User, None));
+    // Skills the user added on claude.ai, synced next to their own (`skills/synced/`).
+    snap.skills
+        .extend(synced_skills(&home.join(".claude/skills/synced")));
     snap.agents
         .extend(scan_agents(&home.join(".claude/agents"), ExtScope::User, None));
     snap.skills
@@ -662,6 +722,13 @@ pub fn list_plugin_contents(repo_path: &str, plugin_id: &str) -> PluginContents 
     let Some(home) = home_dir() else {
         return PluginContents::default();
     };
+    if plugin_id.ends_with("@synced") {
+        return synced_plugins(&home.join(".claude/plugins/synced"))
+            .into_iter()
+            .find(|sp| sp.id() == plugin_id)
+            .map(|sp| plugin_dir_contents(&sp.dir, &sp.manifest, plugin_id))
+            .unwrap_or_default();
+    }
     let installed: InstalledPlugins =
         read_json(&home.join(".claude/plugins/installed_plugins.json")).unwrap_or_default();
     let Some(install) = installed
@@ -1787,6 +1854,173 @@ fn agent_from_md(path: &Path, scope: ExtScope, source: Option<&str>) -> Option<A
     })
 }
 
+// ---- Plugins and skills synced from the Claude app / claude.ai -------------------------
+
+/// The `<org>_<account>` folder under `root` (`~/.claude/plugins/synced` or
+/// `~/.claude/skills/synced`) holding what the signed-in account synced. The CLI marks
+/// the bucket it uses with an empty `.bucket-<name>` file beside it; without a marker a
+/// lone bucket is unambiguous. Several buckets and no marker → `None`: listing another
+/// account's plugins as this one's would be wrong.
+fn synced_bucket(root: &Path) -> Option<PathBuf> {
+    let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(root).ok()?.flatten().collect();
+    for e in &entries {
+        let name = e.file_name();
+        if let Some(bucket) = name.to_str().and_then(|n| n.strip_prefix(".bucket-")) {
+            let dir = root.join(bucket);
+            if !bucket.is_empty() && !bucket.contains('/') && dir.is_dir() {
+                return Some(dir);
+            }
+        }
+    }
+    let mut dirs = entries
+        .iter()
+        .map(std::fs::DirEntry::path)
+        .filter(|p| p.is_dir() && !dir_name(p).starts_with('.'));
+    let only = dirs.next()?;
+    dirs.next().is_none().then_some(only)
+}
+
+/// One plugin synced from the account.
+struct SyncedPlugin {
+    dir: PathBuf,
+    manifest: PluginManifest,
+    /// The marketplace's display name (`Anthropic Directory`, `My Uploads`).
+    marketplace: String,
+    description: Option<String>,
+}
+
+impl SyncedPlugin {
+    fn name(&self) -> String {
+        self.manifest.name.clone().unwrap_or_else(|| dir_name(&self.dir))
+    }
+    /// The id the CLI reports for it (`<name>@synced`, the `source` of `reload_plugins`).
+    fn id(&self) -> String {
+        format!("{}@synced", self.name())
+    }
+}
+
+/// The account's synced plugins, from the bucket's `manifest.json`. Each entry names
+/// its folder; a later generation lives in `<name>~g<N>` (the CLI loads that one — the
+/// older folder can linger beside it). Read as loose JSON, field by field: one entry of
+/// an unexpected shape must not hide the others.
+fn synced_plugins(root: &Path) -> Vec<SyncedPlugin> {
+    let Some(bucket) = synced_bucket(root) else {
+        return Vec::new();
+    };
+    let manifest: Value = read_json(&bucket.join("manifest.json")).unwrap_or(Value::Null);
+    let markets: Value = read_json(&bucket.join(".marketplaces.json")).unwrap_or(Value::Null);
+    let display = |name: &str| -> String {
+        markets
+            .get("rows")
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|r| r.get("name").and_then(Value::as_str) == Some(name))
+                    .and_then(|r| r.get("display_name").and_then(Value::as_str))
+            })
+            .unwrap_or(name)
+            .to_string()
+    };
+    let mut out = Vec::new();
+    for entry in manifest.get("plugins").and_then(Value::as_array).into_iter().flatten() {
+        let Some(base) = entry.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        // The folder must stay inside the bucket.
+        if base.is_empty() || base.starts_with('.') || base.contains(['/', '\\']) {
+            continue;
+        }
+        let generation = entry.get("generation").and_then(Value::as_u64).unwrap_or(1);
+        let Some(dir) = [
+            (generation > 1).then(|| bucket.join(format!("{base}~g{generation}"))),
+            Some(bucket.join(base)),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|d| d.is_dir()) else {
+            continue;
+        };
+        let manifest: PluginManifest = read_json(&dir.join(".claude-plugin/plugin.json"))
+            .or_else(|| read_json(&dir.join("plugin.json")))
+            .unwrap_or_default();
+        out.push(SyncedPlugin {
+            dir,
+            manifest,
+            marketplace: entry.get("marketplaceName").and_then(Value::as_str).map(display).unwrap_or_default(),
+            description: entry.get("description").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    out
+}
+
+/// The author's name from a plugin.json (`"author": "X"` or `{"name": "X"}`).
+fn manifest_author(m: &PluginManifest) -> Option<String> {
+    let a = m.author.as_ref()?;
+    a.as_str()
+        .or_else(|| a.get("name").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The plugin's declared icon as an absolute path — only an image file inside its folder.
+fn manifest_icon(dir: &Path, m: &PluginManifest) -> Option<String> {
+    let rel = m.icon.as_ref()?.as_str()?;
+    let path = confine_to(dir, rel)?;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    (matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "svg" | "webp" | "gif") && path.is_file())
+        .then(|| path.to_string_lossy().into_owned())
+}
+
+/// What one plugin folder provides — skills, sub-agents, MCP servers — labelled with `id`.
+fn plugin_dir_contents(dir: &Path, manifest: &PluginManifest, id: &str) -> PluginContents {
+    let mcp: McpJsonFile = read_json(&dir.join(".mcp.json")).unwrap_or_default();
+    PluginContents {
+        skills: contribution_dirs(dir, manifest.skills.as_ref(), "skills", true)
+            .iter()
+            .flat_map(|p| scan_skills(p, ExtScope::Plugin, Some(id)))
+            .collect(),
+        agents: contribution_dirs(dir, manifest.agents.as_ref(), "agents", false)
+            .iter()
+            .flat_map(|p| scan_agents(p, ExtScope::Plugin, Some(id)))
+            .collect(),
+        mcp_servers: mcp
+            .mcp_servers
+            .iter()
+            .map(|(name, raw)| mcp_info(name, raw, ExtScope::Plugin, Some(id), true))
+            .collect(),
+    }
+}
+
+/// The account's synced skills (`~/.claude/skills/synced/<bucket>/<skill>/SKILL.md`). When
+/// a skill has several generations (`<name>~g<N>` folders), only the latest is kept.
+fn synced_skills(root: &Path) -> Vec<SkillInfo> {
+    let Some(bucket) = synced_bucket(root) else {
+        return Vec::new();
+    };
+    let mut latest: BTreeMap<String, SkillInfo> = BTreeMap::new();
+    for skill in scan_skills(&bucket, ExtScope::Account, None) {
+        let keep = latest
+            .get(&skill.name)
+            .is_none_or(|prev| generation_of(&skill.path) > generation_of(&prev.path));
+        if keep {
+            latest.insert(skill.name.clone(), skill);
+        }
+    }
+    latest.into_values().collect()
+}
+
+/// The `N` of a `<name>~g<N>` skill folder (1 when unsuffixed).
+fn generation_of(skill_md: &str) -> u64 {
+    Path::new(skill_md)
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.rsplit_once("~g"))
+        .and_then(|(_, g)| g.parse().ok())
+        .unwrap_or(1)
+}
+
 /// Count `*.md` files directly in `dir` (for a plugin's `commands/`). 0 if absent.
 fn count_markdown(dir: &Path) -> u32 {
     // Same as scan_agents: a manifest may list individual command files.
@@ -2662,6 +2896,93 @@ mod tests {
         assert_eq!(count_markdown(&agents), 2);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn synced_fixture(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("tosse-synced-{tag}-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// The bucket the CLI marks wins; a lone bucket needs no marker; several unmarked
+    /// buckets are ambiguous (never guess another account's plugins).
+    #[test]
+    fn synced_bucket_follows_the_marker_then_a_lone_folder() {
+        let root = synced_fixture("bucket");
+        std::fs::create_dir_all(root.join("org_a")).unwrap();
+        assert_eq!(synced_bucket(&root), Some(root.join("org_a")));
+        std::fs::create_dir_all(root.join("org_b")).unwrap();
+        assert_eq!(synced_bucket(&root), None, "two buckets, no marker");
+        std::fs::write(root.join(".bucket-org_b"), "").unwrap();
+        assert_eq!(synced_bucket(&root), Some(root.join("org_b")));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// REGRESSION: plugins added in the Claude app live in `plugins/synced/`, not in
+    /// installed_plugins.json — they and their skills / MCP were invisible. The folder of
+    /// a later generation (`~g2`) is the one the CLI loads; the display name of the
+    /// marketplace comes from `.marketplaces.json`; a folder escaping the bucket is ignored.
+    #[test]
+    fn synced_plugins_read_the_manifest_generations_and_marketplace_names() {
+        let root = synced_fixture("plugins");
+        let b = root.join("org_acct");
+        std::fs::create_dir_all(b.join("uuid-1/.claude-plugin")).unwrap();
+        std::fs::create_dir_all(b.join("uuid-1/skills/brief")).unwrap();
+        std::fs::write(b.join("uuid-1/.claude-plugin/plugin.json"), r#"{"name":"legal","version":"1.3.0"}"#).unwrap();
+        std::fs::write(b.join("uuid-1/skills/brief/SKILL.md"), "---\nname: brief\n---\nbody").unwrap();
+        std::fs::write(b.join("uuid-1/.mcp.json"), r#"{"mcpServers":{"egnyte":{"type":"http","url":"https://x.example/mcp?k=s"}}}"#).unwrap();
+        // Two generations: the manifest says 2 → the ~g2 folder.
+        std::fs::create_dir_all(b.join("trip")).unwrap();
+        std::fs::write(b.join("trip/plugin.json"), r#"{"name":"trip-old"}"#).unwrap();
+        std::fs::create_dir_all(b.join("trip~g2")).unwrap();
+        std::fs::write(b.join("trip~g2/plugin.json"), r#"{"name":"trip"}"#).unwrap();
+        std::fs::write(
+            b.join("manifest.json"),
+            r#"{"plugins":[
+                {"name":"uuid-1","marketplaceName":"anthropic-plugin-directory"},
+                {"name":"trip","marketplaceName":"My Uploads","generation":2},
+                {"name":"../escape","marketplaceName":"x"},
+                {"name":42}
+            ]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            b.join(".marketplaces.json"),
+            r#"{"rows":[{"name":"anthropic-plugin-directory","display_name":"Anthropic Directory"},{"name":"My Uploads"}]}"#,
+        )
+        .unwrap();
+
+        let found = synced_plugins(&root);
+        let ids: Vec<String> = found.iter().map(SyncedPlugin::id).collect();
+        assert_eq!(ids, ["legal@synced", "trip@synced"]);
+        assert_eq!(found[0].marketplace, "Anthropic Directory");
+        assert_eq!(found[1].marketplace, "My Uploads");
+        assert_eq!(found[1].dir, b.join("trip~g2"));
+
+        let c = plugin_dir_contents(&found[0].dir, &found[0].manifest, &found[0].id());
+        assert_eq!(c.skills.len(), 1);
+        assert_eq!(c.skills[0].source.as_deref(), Some("legal@synced"));
+        assert_eq!(c.mcp_servers[0].name, "egnyte");
+        assert_eq!(c.mcp_servers[0].url.as_deref(), Some("https://x.example/mcp"), "query stripped");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Skills synced from claude.ai are found, and only the latest generation of each.
+    #[test]
+    fn synced_skills_keep_the_latest_generation() {
+        let root = synced_fixture("skills");
+        let b = root.join("org_acct");
+        for (dir, name) in [("pdf", "pdf"), ("docx", "docx"), ("docx~g2", "docx")] {
+            std::fs::create_dir_all(b.join(dir)).unwrap();
+            std::fs::write(b.join(dir).join("SKILL.md"), format!("---\nname: {name}\n---\nbody")).unwrap();
+        }
+        let skills = synced_skills(&root);
+        let got: Vec<(String, bool)> =
+            skills.iter().map(|s| (s.name.clone(), s.path.contains("~g2"))).collect();
+        assert_eq!(got, [("docx".to_string(), true), ("pdf".to_string(), false)]);
+        assert!(skills.iter().all(|s| s.scope == ExtScope::Account));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// Smoke test against the real `~/.claude` of the machine running it. Ignored

@@ -89,3 +89,18 @@
 .ta:disabled {
   opacity: 0.6;
 }
+
+/* "Continue" after a stop: the stop button's place, but quiet — an offer, not the action the
+   composer is waiting for. Two classes: `.cv-send` (global) paints it in the accent. */
+button.continue {
+  background: var(--wf-panel-3);
+  color: var(--wf-tx);
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+button.continue:hover {
+  background: var(--wf-accent);
+  color: #1a0f0a;
+}

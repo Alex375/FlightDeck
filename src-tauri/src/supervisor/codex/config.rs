@@ -228,6 +228,8 @@ fn read_config(path: &Path, snap: &mut ExtensionsSnapshot) -> Vec<(PathBuf, bool
             agent_count: 0,
             command_count: 0,
             mcp_count: 0,
+            author: None,
+            icon_path: None,
         });
     }
     cfg.skills

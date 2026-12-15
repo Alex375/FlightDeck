@@ -8,6 +8,13 @@ import { DEFAULT_ZOOM, sanitizeZoom } from "../ui/zoom";
 import { DEFAULT_READING_WIDTH, sanitizeReadingWidth } from "../ui/readingWidth";
 
 const STORAGE_KEY = "tosse:display";
+/** Revision of the stored prefs blob, written into it as `v` (a blob without one is revision 1).
+ *  Bump it to run a one-shot step of {@link migratePrefs} on every existing install at its next
+ *  launch — the way to change what users HAVE, where changing {@link DEFAULTS} only reaches the
+ *  prefs a blob does not mention yet.
+ *  ⚠️ Declared above `load()`, which runs while the module initialises: a constant declared below
+ *  it would not exist yet, and load()'s catch would silently drop every stored pref. */
+const PREFS_REVISION = 2;
 
 /** How Markdown is rendered everywhere it appears (conversation thread, sub-agent
  *  transcripts, and the `.md` file preview — all go through {@link StreamMarkdown}).
@@ -129,6 +136,11 @@ export interface DisplayPrefs {
    *  conversation only once it restarts; turning it off hides them at once. Claude only.
    *  Set from Settings → Display → Composer. */
   promptSuggestions: boolean;
+
+  /** After you stop a turn, the composer's stop button becomes a small play button that sends
+   *  "Continue" (empty box only — typing brings the send button back). ON by default.
+   *  Set from Settings → Display → Composer. */
+  continueAfterStop: boolean;
 
   /** Above the composer of a new, still empty conversation on this Mac: offer to run it on a
    *  paired server instead (the server launch moves the repository's exact state there). ON
@@ -431,8 +443,8 @@ export interface DisplayPrefs {
 const DEFAULTS: DisplayPrefs = {
   cleanOutput: false,
   markdownMode: "warm",
-  // Classic stays the default: the new layouts are opt-in (Settings → Display → Thread).
-  threadLayout: "classic",
+  // Soft since revision 2 (see migratePrefs); Classic and Instrument are in Settings → Display → Thread.
+  threadLayout: "soft",
   smoothStreaming: true,
   uiZoom: DEFAULT_ZOOM,
   conversationWidth: DEFAULT_READING_WIDTH,
@@ -444,6 +456,7 @@ const DEFAULTS: DisplayPrefs = {
   agentCreationToasts: true,
   showLastMessagePreview: true,
   promptSuggestions: true,
+  continueAfterStop: true,
   serverLaunchInvite: true,
   conversationSidePanel: true,
   sidePanelFitContent: false,
@@ -501,14 +514,21 @@ function load(): DisplayPrefs {
     // have a stored (older, smaller) prefs object. The zoom is the one pref a bad stored
     // value could make the app unusable with (see `sanitizeZoom`), so it is re-checked
     // here rather than trusted from storage.
-    const stored = JSON.parse(raw) as Partial<DisplayPrefs>;
-    return {
+    // The revision marker is storage bookkeeping, not a pref: kept out of the state.
+    const { v, ...stored } = JSON.parse(raw) as Partial<DisplayPrefs> & { v?: unknown };
+    const prefs: DisplayPrefs = {
       ...DEFAULTS,
       ...stored,
       uiZoom: sanitizeZoom(stored.uiZoom ?? DEFAULT_ZOOM),
       conversationWidth: sanitizeReadingWidth(stored.conversationWidth),
       threadLayout: sanitizeThreadLayout(stored.threadLayout),
     };
+    const revision = typeof v === "number" ? v : 1;
+    if (revision >= PREFS_REVISION) return prefs;
+    // Written back at once, so the step runs ONCE: what the user picks afterwards sticks.
+    const migrated = migratePrefs(prefs, revision);
+    save(migrated);
+    return migrated;
   } catch {
     return DEFAULTS;
   }
@@ -516,7 +536,7 @@ function load(): DisplayPrefs {
 
 function save(prefs: DisplayPrefs): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...prefs, v: PREFS_REVISION }));
   } catch {
     /* quota / disabled storage — best-effort, ignore */
   }
@@ -546,6 +566,7 @@ export const useDisplay = create<DisplayState>((set) => ({
         agentCreationToasts: patch.agentCreationToasts ?? s.agentCreationToasts,
         showLastMessagePreview: patch.showLastMessagePreview ?? s.showLastMessagePreview,
         promptSuggestions: patch.promptSuggestions ?? s.promptSuggestions,
+        continueAfterStop: patch.continueAfterStop ?? s.continueAfterStop,
         serverLaunchInvite: patch.serverLaunchInvite ?? s.serverLaunchInvite,
         conversationSidePanel: patch.conversationSidePanel ?? s.conversationSidePanel,
         sidePanelFitContent: patch.sidePanelFitContent ?? s.sidePanelFitContent,
@@ -590,13 +611,27 @@ export const useDisplay = create<DisplayState>((set) => ({
     }),
 }));
 
+/** The one-shot steps that bring a blob stored at revision `from` up to {@link PREFS_REVISION}.
+ *  Pure. Each step is keyed on the revision that introduced it, so a blob several revisions
+ *  behind runs every step it missed, in order.
+ *  ⚠️ Called from `load()` while the module initialises: no module-level constant declared
+ *  below `load()` may be read here (see {@link sanitizeThreadLayout}). */
+export function migratePrefs(prefs: DisplayPrefs, from: number): DisplayPrefs {
+  let next = prefs;
+  // Revision 2 — Soft became the default thread layout, and every install moves onto it once.
+  // A stored "classic" moves too: save() writes the whole blob on any change, so it cannot be
+  // told apart from the old default. A user who picked Instrument keeps it.
+  if (from < 2 && next.threadLayout === "classic") next = { ...next, threadLayout: "soft" };
+  return next;
+}
+
 /** A stored layout this build does not know (a newer build's, or garbage) falls back to
- *  Classic rather than leaving the thread with no layout at all. Pure.
+ *  the default, Soft, rather than leaving the thread with no layout at all. Pure.
  *  ⚠️ No module-level constant here: `load()` runs while the module initialises (the store's
  *  initial state), before any `const` declared below it exists — reading one would throw,
  *  and `load()`'s catch would silently drop EVERY stored pref back to its default. */
 export function sanitizeThreadLayout(value: unknown): ThreadLayout {
-  return value === "soft" || value === "instrument" ? value : "classic";
+  return value === "classic" || value === "instrument" ? value : "soft";
 }
 
 /** The global thread layout, stamped as `data-layout` on the thread root. */

@@ -16,6 +16,7 @@ import {
   serverRuleName,
   serverSummary,
   sessionOverridesFrom,
+  switchAt,
   setAll,
   toolAt,
   toolNature,
@@ -121,7 +122,7 @@ describe("what a conversation's session receives", () => {
       global: lvl({ tools: { [SEND]: "deny", [SEARCH]: "ask" } }),
       repository: lvl({ tools: { [SEND]: "allow" } }),
     };
-    expect(sessionOverridesFrom(c, {})).toEqual({ allow: [SEND], ask: [SEARCH], deny: [], enabled_plugins: {} });
+    expect(sessionOverridesFrom(c, {})).toEqual({ allow: [SEND], ask: [SEARCH], deny: [], enabled_plugins: {}, skill_overrides: {} });
   });
 
   it("a server off is one deny — or a deny per OTHER tool when some are re-allowed below", () => {
@@ -236,5 +237,36 @@ describe("externalRules", () => {
       external: [],
       rulesUnknown: true,
     });
+  });
+});
+
+describe("skills and sub-agents: the three-button switch", () => {
+  it("the narrowest level wins, and nothing said means on", () => {
+    const c: Cascade = {
+      global: lvl({ skills: { land: false } }),
+      repository: lvl({ skills: { land: true } }),
+      conversation: lvl({ agents: { Explore: false } }),
+    };
+    expect(switchAt(c, "global", "skills", "land")).toEqual({ on: false, from: "global" });
+    expect(switchAt(c, "conversation", "skills", "land")).toEqual({ on: true, from: "repository" });
+    expect(switchAt(c, "repository", "agents", "Explore")).toEqual({ on: true, from: null });
+    expect(switchAt(c, "conversation", "agents", "Explore")).toEqual({ on: false, from: "conversation" });
+  });
+
+  it("an off skill reaches the session as skillOverrides, a plugin skill and a sub-agent as a deny", () => {
+    const c: Cascade = {
+      global: lvl({ skills: { pdf: false, "small-business:invoice-chase": false }, agents: { Plan: false } }),
+      conversation: lvl({ skills: { pdf: true, "build-app": false }, agents: { Explore: false } }),
+    };
+    const o = sessionOverridesFrom(c, {});
+    expect(o.skill_overrides).toEqual({ "build-app": "off" });
+    expect(o.deny).toEqual(["Skill(small-business:invoice-chase)", "Agent(Explore)", "Agent(Plan)"]);
+  });
+
+  it("drops a name the session layer would refuse rather than poisoning the whole layer", () => {
+    const c: Cascade = { conversation: lvl({ skills: { "bad name": false }, agents: { "x(y)": false } }) };
+    const o = sessionOverridesFrom(c, {});
+    expect(o.skill_overrides).toEqual({});
+    expect(o.deny).toEqual([]);
   });
 });

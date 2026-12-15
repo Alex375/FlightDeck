@@ -32,9 +32,31 @@ export interface LevelPolicy {
   tools: Record<string, ToolRuleKind>;
   servers: Record<string, boolean>;
   plugins: Record<string, boolean>;
+  /** Skill name (as the CLI lists it: `build-app`, `small-business:invoice-chase`) → on/off. */
+  skills?: Record<string, boolean>;
+  /** Sub-agent name (`Explore`, `claude-security:scan-verifier`) → on/off. */
+  agents?: Record<string, boolean>;
 }
 
-export const EMPTY_LEVEL: LevelPolicy = { tools: {}, servers: {}, plugins: {} };
+export const EMPTY_LEVEL: LevelPolicy = { tools: {}, servers: {}, plugins: {}, skills: {}, agents: {} };
+
+/** What the three-button switch manages beside servers and plugins. */
+export type SwitchKind = "skills" | "agents";
+
+/**
+ * A skill's or a sub-agent's state at `scope`: the narrowest level that says something,
+ * else on (Claude Code's default — nothing in Flight Deck turned it off).
+ */
+export function switchAt(cascade: Cascade, scope: PermissionScope, kind: SwitchKind, name: string): { on: boolean; from: PermissionScope | null } {
+  for (const level of LEVELS_FROM[scope]) {
+    const v = cascade[level]?.[kind]?.[name];
+    if (v !== undefined) return { on: v, from: level };
+  }
+  return { on: true, from: null };
+}
+
+/** A name the session layer can carry (mirror of Rust `is_extension_name`). */
+export const isExtensionName = (name: string): boolean => /^[A-Za-z0-9_.:-]{1,200}$/.test(name);
 
 /** The levels that apply to one context (absent = says nothing). */
 export type Cascade = Partial<Record<PermissionScope, LevelPolicy>>;
@@ -298,7 +320,7 @@ export function pluginWrite(state: PluginScopeState, enabled: boolean, scope: Pe
  * tools each server was last seen with.
  */
 export function sessionOverridesFrom(cascade: Cascade, toolCache: Readonly<Record<string, readonly string[]>>): SessionOverrides {
-  const out: SessionOverrides = { allow: [], ask: [], deny: [], enabled_plugins: {} };
+  const out: SessionOverrides = { allow: [], ask: [], deny: [], enabled_plugins: {}, skill_overrides: {} };
   const servers = new Set<string>();
   const toolsOf = new Map<string, Set<string>>();
   for (const level of ["global", "repository", "conversation"] as const) {
@@ -342,11 +364,33 @@ export function sessionOverridesFrom(cascade: Cascade, toolCache: Readonly<Recor
   const plugins: Record<string, boolean> = {};
   for (const level of ["repository", "conversation"] as const) Object.assign(plugins, cascade[level]?.plugins ?? {});
   out.enabled_plugins = Object.fromEntries(Object.entries(plugins).sort(([a], [b]) => a.localeCompare(b)));
+  // Skills and sub-agents: only an OFF reaches the session (on = Claude Code's default).
+  // A project / user / claude.ai skill is turned off with `skillOverrides`; a PLUGIN skill
+  // ignores that setting (verified on 2.1.346), so it gets a `Skill(<plugin>:<skill>)` deny —
+  // Claude can no longer use it. A sub-agent gets an `Agent(<name>)` deny.
+  const namesOf = (kind: SwitchKind) =>
+    [...new Set((["global", "repository", "conversation"] as const).flatMap((l) => Object.keys(cascade[l]?.[kind] ?? {})))]
+      .filter(isExtensionName)
+      .sort();
+  for (const skill of namesOf("skills")) {
+    if (switchAt(cascade, "conversation", "skills", skill).on) continue;
+    if (skill.includes(":")) out.deny.push(`Skill(${skill})`);
+    else out.skill_overrides![skill] = "off";
+  }
+  for (const agent of namesOf("agents")) {
+    if (!switchAt(cascade, "conversation", "agents", agent).on) out.deny.push(`Agent(${agent})`);
+  }
   return out;
 }
 
 export function isEmptyOverrides(o: SessionOverrides): boolean {
-  return !o.allow.length && !o.ask.length && !o.deny.length && !Object.keys(o.enabled_plugins ?? {}).length;
+  return (
+    !o.allow.length &&
+    !o.ask.length &&
+    !o.deny.length &&
+    !Object.keys(o.enabled_plugins ?? {}).length &&
+    !Object.keys(o.skill_overrides ?? {}).length
+  );
 }
 
 // ---- Read vs write --------------------------------------------------------------------------

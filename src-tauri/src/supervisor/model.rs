@@ -394,6 +394,11 @@ pub struct McpServerLive {
     /// fine.
     #[serde(default)]
     pub failure_reason: Option<String>,
+    /// The icon the server itself declares (`serverInfo.icons`, MCP 2025-06): an `https:`
+    /// URL or a `data:image/…` URI, nothing else. Most servers (and every claude.ai
+    /// connector) declare none.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// What ONE conversation changes for itself from its extensions panel (scope
@@ -418,6 +423,13 @@ pub struct SessionOverrides {
     /// Plugin id (`name@marketplace`) → on/off for this conversation.
     #[serde(default)]
     pub enabled_plugins: std::collections::BTreeMap<String, bool>,
+    /// Skill name → `"off"`: the CLI's `skillOverrides` setting. VERIFIED on 2.1.346: it
+    /// removes a project / user / claude.ai skill from the session (catalogue and
+    /// invocation, after a `reload_plugins`), but has NO effect on a PLUGIN skill — those
+    /// are turned off with a `Skill(<plugin>:<skill>)` deny rule instead (Claude can no
+    /// longer use it; the user can still type its `/` command).
+    #[serde(default)]
+    pub skill_overrides: std::collections::BTreeMap<String, String>,
 }
 
 impl SessionOverrides {
@@ -426,16 +438,30 @@ impl SessionOverrides {
     }
 
     pub fn is_empty(&self) -> bool {
-        !self.has_rules() && self.enabled_plugins.is_empty()
+        !self.has_rules() && self.enabled_plugins.is_empty() && self.skill_overrides.is_empty()
     }
 
-    /// Only MCP rule names (a whole server or one tool) and well-formed plugin ids — the
-    /// conversation panel manages nothing else, and this keeps a caller from slipping a
-    /// broad rule (`*`, `Bash`) into a live session.
+    /// Only MCP rule names (a whole server or one tool), a deny on ONE named sub-agent
+    /// (`Agent(name)`) or plugin skill (`Skill(plugin:skill)`), well-formed plugin ids and
+    /// skill names turned `"off"` — the panel manages nothing else, and this keeps a caller
+    /// from slipping a broad rule (`*`, `Bash`, `Agent`) into a live session.
     pub fn validate(&self) -> Result<(), String> {
-        for rule in self.allow.iter().chain(&self.ask).chain(&self.deny) {
+        for rule in self.allow.iter().chain(&self.ask) {
             if !is_mcp_rule_name(rule) {
                 return Err(format!("not an MCP rule: {rule:?}"));
+            }
+        }
+        for rule in &self.deny {
+            if !is_mcp_rule_name(rule) && !is_named_deny(rule) {
+                return Err(format!("not an MCP, Agent(…) or Skill(…) rule: {rule:?}"));
+            }
+        }
+        for (name, state) in &self.skill_overrides {
+            if !is_extension_name(name) {
+                return Err(format!("not a skill name: {name:?}"));
+            }
+            if state != "off" {
+                return Err(format!("unsupported skill state {state:?} for {name:?}"));
             }
         }
         for id in self.enabled_plugins.keys() {
@@ -446,9 +472,9 @@ impl SessionOverrides {
         Ok(())
     }
 
-    /// The `settings` object for `apply_flag_settings`. Both keys are ALWAYS sent (`null`
-    /// when empty): the CLI merges at the top level, so this replaces exactly the two
-    /// keys the conversation owns and nothing else in the layer.
+    /// The `settings` object for `apply_flag_settings`. Every key the conversation owns is
+    /// ALWAYS sent (`null` when empty): the CLI merges at the top level, so this replaces
+    /// exactly those keys and nothing else in the layer.
     pub fn flag_settings(&self) -> Value {
         let permissions = if self.has_rules() {
             let mut map = serde_json::Map::new();
@@ -466,7 +492,12 @@ impl SessionOverrides {
         } else {
             serde_json::json!(self.enabled_plugins)
         };
-        serde_json::json!({ "permissions": permissions, "enabledPlugins": plugins })
+        let skills = if self.skill_overrides.is_empty() {
+            Value::Null
+        } else {
+            serde_json::json!(self.skill_overrides)
+        };
+        serde_json::json!({ "permissions": permissions, "enabledPlugins": plugins, "skillOverrides": skills })
     }
 }
 
@@ -481,6 +512,23 @@ pub fn is_mcp_rule_name(rule: &str) -> bool {
         None => !rest.is_empty(),
     };
     parts_ok && !rule.contains(['*', '(', ')']) && !rule.chars().any(char::is_whitespace)
+}
+
+/// A skill or sub-agent name as the CLI reports it (`build-app`, `small-business:invoice-chase`):
+/// letters, digits and `- _ . :` only — nothing that could widen a rule.
+pub fn is_extension_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+}
+
+/// A deny on exactly one sub-agent (`Agent(Explore)`) or one skill (`Skill(plugin:skill)`).
+pub fn is_named_deny(rule: &str) -> bool {
+    ["Agent(", "Skill("].iter().any(|prefix| {
+        rule.strip_prefix(prefix)
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(is_extension_name)
+    })
 }
 
 /// `name@marketplace`, both non-empty, no whitespace.
