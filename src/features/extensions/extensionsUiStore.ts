@@ -31,6 +31,10 @@ export interface ExtensionsTarget {
   machineId?: string | null;
 }
 
+/** Why a conversation's panel stays shut until its first message: it describes the RUNNING
+ *  session (what it loaded, live MCP status). One wording for the composer chip and ⌘E. */
+export const EXTENSIONS_NOT_STARTED = "Send a message to start the conversation and see its extensions.";
+
 interface ExtensionsUiState {
   target: ExtensionsTarget | null;
   openManager: (target: ExtensionsTarget) => void;

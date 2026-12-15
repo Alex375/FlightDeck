@@ -48,6 +48,32 @@ const SERVICES: ReadonlyArray<readonly [string, string, readonly string[]]> = [
   ["linear", "Linear", ["linear"]],
   ["figma", "Figma", ["figma", "figmadevmode"]],
   ["stripe", "Stripe", ["stripe"]],
+  // The services behind the Claude account connectors and the plugins' MCP servers the
+  // Extensions panel lists (small-business, legal, engineering…).
+  ["uber", "Uber", ["uber"]],
+  ["booking", "Booking.com", ["bookingcom", "booking"]],
+  ["pubmed", "PubMed", ["pubmed"]],
+  ["atlassian", "Atlassian", ["atlassian"]],
+  ["canva", "Canva", ["canva"]],
+  ["mailchimp", "Mailchimp", ["mailchimp", "intuitmailchimp"]],
+  ["quickbooks", "QuickBooks", ["quickbooks", "intuitquickbooks"]],
+  ["paypal", "PayPal", ["paypal"]],
+  ["shopify", "Shopify", ["shopify"]],
+  ["square", "Square", ["square"]],
+  ["tiktok", "TikTok", ["tiktok"]],
+  ["trello", "Trello", ["trello"]],
+  ["wix", "Wix", ["wix"]],
+  ["xero", "Xero", ["xero"]],
+  ["zapier", "Zapier", ["zapier"]],
+  ["zoho", "Zoho", ["zoho", "zohobooks", "zohocrm", "zohodesk", "zohoprojects"]],
+  ["pagerduty", "PagerDuty", ["pagerduty"]],
+  ["datadog", "Datadog", ["datadog"]],
+  ["gslides", "Google Slides", ["googleslides", "gslides"]],
+  ["expensify", "Expensify", ["expensify"]],
+  ["gusto", "Gusto", ["gusto"]],
+  ["egnyte", "Egnyte", ["egnyte"]],
+  ["myob", "MYOB", ["myob"]],
+  ["discord", "Discord", ["discord"]],
 ];
 
 const BY_ALIAS: ReadonlyMap<string, McpService> = new Map(

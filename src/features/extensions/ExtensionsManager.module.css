@@ -230,6 +230,25 @@
 /* Brand-coloured backend logos in the tabs (the marks fill with currentColor). The colour
    is set on the mark itself so it stays visible in both the selected and unselected states
    (the selected tab's coral-tinted bg keeps both readable). */
+/* The backend switch, inline in the head row (a compact segmented control). */
+.tabInline {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--wf-line);
+  border-radius: 9px;
+  background: var(--wf-bg-2);
+  margin-right: 6px;
+}
+.tabInline .tabBtn {
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0 12px;
+}
+.tabInline .tabOn {
+  background: var(--wf-panel-3);
+  border: 0;
+}
 .tabMarkClaude {
   color: var(--wf-accent);
 }
@@ -244,6 +263,22 @@
 /* The same sections inside Settings → Claude Code → Extensions: the settings page scrolls, not this. */
 .globalBody {
   padding-top: 4px;
+}
+/* The new inventory needs the room: wide, and as tall as the window allows. */
+.panelWide {
+  width: min(1360px, 90vw);
+  max-width: 90vw;
+  height: min(880px, 86vh);
+  max-height: 86vh;
+}
+/* Settings → Claude Code → Extensions: the same inventory, in a framed box of its own. */
+.settingsFrame {
+  display: flex;
+  height: min(760px, 74vh);
+  border: 1px solid var(--wf-line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--wf-panel);
 }
 
 /* ---- Scope picker (top of the conversation panel): where changes apply ---- */

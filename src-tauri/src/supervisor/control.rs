@@ -1042,9 +1042,25 @@ pub fn parse_mcp_status(line: &Value) -> Vec<McpServerLive> {
                 tool_info,
                 // Claude's live MCP status has no structured startup-failure reason.
                 failure_reason: None,
+                icon: server_icon(s),
             })
         })
         .collect()
+}
+
+/// Longest icon we carry: a `data:` URI inlines the whole image.
+const MCP_ICON_MAX: usize = 200_000;
+
+/// The first usable icon in `serverInfo.icons` — an `https:` URL or an inline
+/// `data:image/…` URI (anything else, e.g. `javascript:` or plain `http:`, is dropped).
+fn server_icon(s: &Value) -> Option<String> {
+    s.get("serverInfo")?
+        .get("icons")?
+        .as_array()?
+        .iter()
+        .filter_map(|i| i.get("src").and_then(Value::as_str))
+        .find(|src| (src.starts_with("https://") || src.starts_with("data:image/")) && src.len() <= MCP_ICON_MAX)
+        .map(str::to_string)
 }
 
 /// Longest tool description carried across the IPC boundary — it is shown as a tooltip,
@@ -2182,6 +2198,22 @@ mod tests {
         assert_eq!(done.auth_url, None);
     }
 
+    /// The server's own icon crosses only as `https:` or `data:image/`.
+    #[test]
+    fn parse_mcp_status_keeps_only_safe_server_icons() {
+        let line = json!({ "response": { "response": { "mcpServers": [
+            { "name": "a", "status": "connected", "serverInfo": { "icons": [
+                { "src": "javascript:alert(1)" }, { "src": "https://x.example/i.png" } ] } },
+            { "name": "b", "status": "connected", "serverInfo": { "icons": [ { "src": "http://x.example/i.png" } ] } },
+            { "name": "c", "status": "connected", "serverInfo": { "icons": [ { "src": "data:image/svg+xml;base64,PHN2Zy8+" } ] } }
+        ] } } });
+        let icons: Vec<Option<String>> = parse_mcp_status(&line).into_iter().map(|s| s.icon).collect();
+        assert_eq!(
+            icons,
+            [Some("https://x.example/i.png".to_string()), None, Some("data:image/svg+xml;base64,PHN2Zy8+".to_string())]
+        );
+    }
+
     #[test]
     fn parse_mcp_status_tolerates_non_mcp_response() {
         // An unrelated control_response (e.g. an initialize ack) yields no servers.
@@ -2211,8 +2243,9 @@ mod tests {
         let o = SessionOverrides {
             allow: vec![],
             ask: vec!["mcp__claude_ai_Slack__slack_send_message".into()],
-            deny: vec!["mcp__claude_ai_Gmail".into()],
+            deny: vec!["mcp__claude_ai_Gmail".into(), "Agent(Explore)".into(), "Skill(tosse-workflow:pickup)".into()],
             enabled_plugins: [("tosse-workflow@tosse-plugins".to_string(), false)].into(),
+            skill_overrides: [("build-app".to_string(), "off".to_string())].into(),
         };
         let req = session_overrides_request("r1", &o);
         assert_eq!(req["request"]["subtype"], "apply_flag_settings");
@@ -2221,16 +2254,28 @@ mod tests {
             json!({
                 "permissions": {
                     "ask": ["mcp__claude_ai_Slack__slack_send_message"],
-                    "deny": ["mcp__claude_ai_Gmail"] },
-                "enabledPlugins": { "tosse-workflow@tosse-plugins": false } })
+                    "deny": ["mcp__claude_ai_Gmail", "Agent(Explore)", "Skill(tosse-workflow:pickup)"] },
+                "enabledPlugins": { "tosse-workflow@tosse-plugins": false },
+                "skillOverrides": { "build-app": "off" } })
         );
         let cleared = session_overrides_request("r2", &SessionOverrides::default());
-        assert_eq!(cleared["request"]["settings"], json!({ "permissions": null, "enabledPlugins": null }));
+        assert_eq!(
+            cleared["request"]["settings"],
+            json!({ "permissions": null, "enabledPlugins": null, "skillOverrides": null })
+        );
         assert!(o.validate().is_ok());
         for bad in [
             SessionOverrides { allow: vec!["Bash".into()], ..Default::default() },
             SessionOverrides { deny: vec!["mcp__*".into()], ..Default::default() },
             SessionOverrides { enabled_plugins: [("no-marketplace".to_string(), true)].into(), ..Default::default() },
+            // A named deny must name ONE thing: no bare tool, no wildcard, no injection.
+            SessionOverrides { deny: vec!["Agent".into()], ..Default::default() },
+            SessionOverrides { deny: vec!["Agent(*)".into()], ..Default::default() },
+            SessionOverrides { deny: vec!["Skill(a) Bash".into()], ..Default::default() },
+            // Agent/Skill rules are deny-only.
+            SessionOverrides { allow: vec!["Agent(Explore)".into()], ..Default::default() },
+            SessionOverrides { skill_overrides: [("x y".to_string(), "off".to_string())].into(), ..Default::default() },
+            SessionOverrides { skill_overrides: [("pdf".to_string(), "on".to_string())].into(), ..Default::default() },
         ] {
             assert!(bad.validate().is_err(), "{bad:?} must be refused");
         }

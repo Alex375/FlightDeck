@@ -10,6 +10,7 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
 } from "react";
+import { Tooltip } from "../../ui/Tooltip";
 import type { PermissionMode, SlashCommand } from "../../ipc/client";
 import type { BackendKind } from "../../store/conversationsStore";
 import type { UserTurnImage } from "../../store/types";
@@ -49,7 +50,7 @@ import { useWidgetOn } from "../../store/sidePanelWidgetsStore";
 import { effectiveCwd } from "../git/worktree";
 import { openInIdeBlockedReason } from "../ide/openInIde";
 import { bypassBlockedReason, usePermissionPrefs } from "../../store/permissions";
-import { useExtensionsUi } from "../extensions/extensionsUiStore";
+import { EXTENSIONS_NOT_STARTED, useExtensionsUi } from "../extensions/extensionsUiStore";
 import { ClaudeMark, CodexMark, ContextRing, Ico, Menu, MenuItem, MenuLabel } from "../../ui/kit";
 import { useClaudeAvailable, useCodexAvailable } from "../../store/binaryAvailable";
 import { backendOfModel, modelDriftReason, modelFamily, modelFloorReason, modelsForPicker } from "./models";
@@ -389,6 +390,9 @@ export const ConductorComposer = forwardRef<
     (s) => s.conversations.find((c) => c.id === session)?.name ?? "Conversation",
   );
   const openExtensions = useExtensionsUi((s) => s.openManager);
+  // The Extensions panel describes the RUNNING session (what it loaded, live MCP status):
+  // until the first message starts one, there is nothing true to show — the chip says so.
+  const sessionLive = useConversationsStore((s) => !!s.conversations.find((c) => c.id === session)?.handle);
   // Why a user-made "IDE view" button must grey itself out here, if it must: the
   // conversation's repository is remote, or the view is switched off in Settings.
   const repoIsRemote = useConversationsStore((s) => {
@@ -1268,7 +1272,7 @@ export const ConductorComposer = forwardRef<
     // Extensions panel — what this conversation's Claude sees (MCP + live
     // status, plugins, skills, sub-agents), like /mcp. Scans the session's
     // current cwd so a worktree shows its own config.
-    extensions: (
+    extensions: sessionLive ? (
       <ExtensionsFace
         onClick={() =>
           openExtensions({
@@ -1281,6 +1285,14 @@ export const ConductorComposer = forwardRef<
         }
         title="This conversation's extensions — MCP (live status), plugins, skills, sub-agents"
       />
+    ) : (
+      // A disabled button never shows its own title: the app's tooltip carries the reason.
+      <Tooltip
+        content={EXTENSIONS_NOT_STARTED}
+        label="Extensions — available once the conversation has started"
+      >
+        <ExtensionsFace disabled />
+      </Tooltip>
     ),
     // Clean-output toggle — fold each round's work behind a "Claude's work"
     // block so only the final message stays in clear. PER-CONVERSATION: the toggle

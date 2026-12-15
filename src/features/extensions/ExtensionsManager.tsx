@@ -68,7 +68,6 @@ import {
   type PluginOverride,
 } from "./remoteExtensions";
 import { homeDir } from "@tauri-apps/api/path";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   convMachineId,
   useConversationsStore,
@@ -100,6 +99,7 @@ import {
   updatesForMarketplace,
 } from "./pluginUpdates";
 import styles from "./ExtensionsManager.module.css";
+import { ExtensionsInventory } from "./ExtensionsInventory";
 import { MACHINE } from "../../ui/platform";
 
 const CONFIG_SCOPE_LABEL: Record<ExtScope, string> = {
@@ -107,6 +107,7 @@ const CONFIG_SCOPE_LABEL: Record<ExtScope, string> = {
   project: "Repo",
   local: "Local",
   plugin: "Plugin",
+  account: "Claude account",
 };
 
 /** A skill / sub-agent doc to render in the standalone markdown viewer overlay. */
@@ -389,6 +390,14 @@ export function ExtensionsManager() {
   // `mcp_status` via `mcpServerStatus/list`), only meaningful on the tab matching that backend.
   const ext = useExtensions(scanPath);
   const live = useMcpStatus(handle);
+  // The conversation lens: its repository (the "This repository" level) and the sub-agents
+  // its session loaded (the only source of the built-in ones).
+  const convRepoId = useConversationsStore((s) =>
+    target?.kind === "conversation" && target.session
+      ? (s.conversations.find((c) => c.id === target.session)?.repoId ?? null)
+      : null,
+  );
+  const sessionAgents = useSessionState(target?.kind === "conversation" ? (target.session ?? "") : "")?.loaded_agents ?? null;
   // Which body renders — the remote question first (see `extensionsBody`). Decided here,
   // before the queries, so the Codex snapshot is read whenever its body shows — Codex
   // detected or not (reading `~/.codex` needs no binary; a body over a never-run query
@@ -441,8 +450,6 @@ export function ExtensionsManager() {
     pendingWrites.current.push(write.catch(() => {}));
     setTouched((prev) => (prev.has(pluginId) ? prev : new Set(prev).add(pluginId)));
   };
-  const onPluginToggle = (pluginId: string, enabled: boolean) =>
-    onPluginWritten(pluginId, setPluginEnabled.mutateAsync({ pluginId, enabled }));
   const applyReload = async (convs: Conversation[]) => {
     setReloading(true);
     try {
@@ -495,6 +502,8 @@ export function ExtensionsManager() {
 
   if (!target) return null;
   const isConversation = target.kind === "conversation";
+  // The new inventory (a Claude conversation or repository on this Mac) needs the room.
+  const wide = body === "repository" || (body === "conversation" && server == null);
   // What the header refresh + spinner track: the body's snapshot, plus the live MCP status
   // when the body shows it (a conversation's own lens, or a live Codex conversation's).
   const liveShown =
@@ -505,13 +514,40 @@ export function ExtensionsManager() {
 
   return (
     <div className={styles.scrim} onClick={close}>
-      <div className={styles.panel} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal>
+      <div
+        className={styles.panel + (wide ? " " + styles.panelWide : "")}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal
+      >
         <div className={styles.head}>
           <Ico name={isConversation ? "chat" : "layers"} className="sm" />
           <span className={styles.title}>
             {isConversation ? "Conversation extensions" : "Repository extensions"}
             <span className={styles.titleSub}>{target.title}</span>
           </span>
+          {showCodex ? (
+          <div className={styles.tabInline} role="tablist" aria-label="Extensions backend">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "claude"}
+              className={styles.tabBtn + (activeTab === "claude" ? " " + styles.tabOn : "")}
+              onClick={() => setActiveTab("claude")}
+            >
+              <ClaudeMark className={"sm " + styles.tabMarkClaude} /> Claude
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "codex"}
+              className={styles.tabBtn + (activeTab === "codex" ? " " + styles.tabOn : "")}
+              onClick={() => setActiveTab("codex")}
+            >
+              <CodexMark className={"sm " + styles.tabMarkCodex} /> Codex
+            </button>
+          </div>
+        ) : null}
           <button
             className={styles.iconBtn}
             onClick={() => {
@@ -549,29 +585,7 @@ export function ExtensionsManager() {
 
         {/* Backend tabs — only when Codex is installed (and the repository is on this Mac). Lets the user see BOTH backends
             extensions; defaults to the target's own backend. */}
-        {showCodex ? (
-          <div className={styles.tabBar} role="tablist" aria-label="Extensions backend">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "claude"}
-              className={styles.tabBtn + (activeTab === "claude" ? " " + styles.tabOn : "")}
-              onClick={() => setActiveTab("claude")}
-            >
-              <ClaudeMark className={"sm " + styles.tabMarkClaude} /> Claude
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "codex"}
-              className={styles.tabBtn + (activeTab === "codex" ? " " + styles.tabOn : "")}
-              onClick={() => setActiveTab("codex")}
-            >
-              <CodexMark className={"sm " + styles.tabMarkCodex} /> Codex
-            </button>
-          </div>
-        ) : null}
-
+        
         {body === "remote-codex" ? (
           // A Codex conversation in a remote repository: Codex never runs on a server (its
           // spawn is refused), so there is no session to describe — say so.
@@ -605,7 +619,22 @@ export function ExtensionsManager() {
             onOpenDoc={setDoc}
             onOpenPlugin={openCodexPlugin}
           />
+        ) : body === "conversation" && server == null ? (
+          <ExtensionsInventory
+            lens="conversation"
+            path={target.path}
+            repoId={convRepoId}
+            convId={target.session}
+            handle={handle}
+            snapshot={ext}
+            live={handle ? live : null}
+            loadedAgents={sessionAgents}
+            onGlobalPluginWrite={onPluginWritten}
+            onOpenMarketplaces={() => setMktOpen(true)}
+            resetToken={openKey ?? ""}
+          />
         ) : body === "conversation" ? (
+          // A conversation on a paired server: what its session reported (read-only lists).
           <ConversationBody
             ext={ext}
             live={live}
@@ -623,14 +652,18 @@ export function ExtensionsManager() {
         ) : body === "remote-repository" && server != null ? (
           <RemoteRepositoryBody server={server} repoId={projectRepoId} />
         ) : (
-          <ProjectBody
-            ext={ext}
+          <ExtensionsInventory
+            lens="repository"
             path={target.path}
-            setPluginEnabled={setPluginEnabled}
-            onPluginToggle={onPluginToggle}
-            onOpenDoc={setDoc}
-            onOpenPlugin={openPlugin}
+            repoId={projectRepoId}
+            convId={null}
+            handle={null}
+            snapshot={ext}
+            live={null}
+            loadedAgents={null}
+            onGlobalPluginWrite={onPluginWritten}
             onOpenMarketplaces={() => setMktOpen(true)}
+            resetToken={openKey ?? ""}
           />
         )}
       </div>
@@ -657,88 +690,6 @@ export function ExtensionsManager() {
 }
 
 // ---- Project view: configured inventory by scope -------------------------------
-
-function ProjectBody({
-  ext,
-  path,
-  setPluginEnabled,
-  onPluginToggle,
-  onOpenDoc,
-  onOpenPlugin,
-  onOpenMarketplaces,
-}: {
-  ext: ReturnType<typeof useExtensions>;
-  path: string;
-  setPluginEnabled: ReturnType<typeof useSetPluginEnabled>;
-  onPluginToggle: (pluginId: string, enabled: boolean) => void;
-  onOpenDoc: (d: OpenDoc) => void;
-  onOpenPlugin: (p: PluginInfo) => void;
-  onOpenMarketplaces: () => void;
-}) {
-  // No live session in the project lens → updates apply on the next session spawn
-  // (handle is null, so no reload_plugins hot-apply).
-  const updatePlugin = useUpdatePlugin(path, null);
-  const data = ext.data;
-  // No active/inactive state here — that is only knowable inside a live conversation
-  // (see the conversation lens). The project lens shows what is CONFIGURED, grouped
-  // by scope so "what's on the repo" (Project/Local) reads apart from user-global.
-  // File-based / non-plugin only — plugin-provided MCP, skills and agents live in
-  // the per-plugin explorer, so they are NOT duplicated at the top level (consistent
-  // across all three categories).
-  const mcp = (data?.mcp_servers ?? []).filter((m) => m.source == null);
-  const plugins = data?.plugins ?? [];
-  const skills = (data?.skills ?? []).filter((s) => s.source == null);
-  const agents = (data?.agents ?? []).filter((a) => a.source == null);
-
-  return (
-    <div className={styles.body}>
-      {ext.isLoading ? (
-        <div className={styles.empty}>Loading…</div>
-      ) : ext.isError ? (
-        <div className={styles.error}>{(ext.error as Error).message}</div>
-      ) : (
-        <>
-          {setPluginEnabled.isError ? (
-            <div className={styles.error}>{(setPluginEnabled.error as Error).message}</div>
-          ) : null}
-          <WarningBanner warnings={ext.data?.warnings ?? []} />
-          <GroupedSection icon="term" title="Configured MCP servers" groups={groupBySource(mcp)} render={(m) => (
-            <McpConfigRow key={(m.source ?? "") + ":" + m.name + ":" + m.scope} mcp={m} />
-          )} empty="No MCP server configured for this repository." />
-          <GroupedSection icon="spark" title="Skills" groups={groupBySource(skills)} render={(s) => (
-            <SkillRow key={s.path} skill={s} onOpen={() => onOpenDoc({ name: s.name, source: CONFIG_SCOPE_LABEL[s.scope], path: s.path, description: s.description })} />
-          )} empty="No file-based skills." />
-          {agents.length > 0 ? (
-            <GroupedSection icon="grid" title="Sub-agents" groups={groupBySource(agents)} render={(a) => (
-              <AgentRow key={a.path} agent={a} onOpen={() => onOpenDoc({ name: a.name, source: CONFIG_SCOPE_LABEL[a.scope], path: a.path, description: a.description })} />
-            )} empty="" />
-          ) : null}
-          <PluginUpdateOutcome mutation={updatePlugin} />
-          <Section
-            icon="layers"
-            title="Plugins"
-            count={plugins.length}
-            empty="No plugins for this repository."
-            action={<MarketplacesButton updates={totalUpdates(plugins)} onOpen={onOpenMarketplaces} />}
-          >
-            {plugins.map((p) => (
-              <PluginRow
-                key={p.id}
-                plugin={p}
-                busy={setPluginEnabled.isPending}
-                onToggle={(enabled) => onPluginToggle(p.id, enabled)}
-                onOpen={() => onOpenPlugin(p)}
-                onUpdate={() => updatePlugin.mutate({ pluginId: p.id, scope: cliScope(p.scope) })}
-                updating={updatePlugin.isPending && updatePlugin.variables?.pluginId === p.id}
-                anyUpdating={updatePlugin.isPending}
-              />
-            ))}
-          </Section>
-        </>
-      )}
-    </div>
-  );
-}
 
 // ---- What each scope lists -----------------------------------------------------
 //
@@ -2823,61 +2774,6 @@ function useHomeDir(): string | null {
   return home;
 }
 
-/** A server as a conversation-less session sees it: status, tools, and the GLOBAL
- *  per-tool permissions. No enable toggle — enabling a server is per session (⌘E). */
-function GlobalMcpRow({ mcp, perms }: { mcp: McpServerLive; perms: PermissionTarget }) {
-  const [open, setOpen] = useState(false);
-  const tone = statusInfo(mcp.status);
-  const b = liveBadge(mcp.scope, mcp.status);
-  const conn = connType(mcp);
-  const canExpand = mcp.tools.length > 0;
-  return (
-    <div className={styles.mcpRow}>
-      <div className={styles.mcpHead}>
-        <span className={`${styles.dot} ${tone.cls}`} />
-        <span className={styles.rowName}>{mcp.name}</span>
-        <Badge label={b.label} cls={b.cls} />
-        <span className={styles.spacer} />
-        <McpPermissionSummary server={mcp} target={perms} />
-        {mcp.tool_count > 0 ? <span className={styles.toolPill}>{mcp.tool_count} tools</span> : null}
-        {canExpand ? (
-          <button
-            className={styles.chevBtn}
-            onClick={() => setOpen((o) => !o)}
-            title={open ? "Hide tools" : "Show tools and their permissions"}
-            aria-label="Show tools"
-          >
-            <Ico name="chev" className={"sm " + styles.chev + (open ? " " + styles.chevOpen : "")} />
-          </button>
-        ) : null}
-      </div>
-      <div className={styles.mcpSub}>
-        <span className={`${styles.statusWord} ${tone.cls}`}>{tone.label}</span>
-        {conn ? (
-          <>
-            <span className={styles.subSep}>·</span>
-            <Ico name={conn.icon} className="sm" />
-            <span>{conn.kind}</span>
-            {conn.detail ? <span className={styles.subDetail}>{conn.detail}</span> : null}
-          </>
-        ) : null}
-        <span className={styles.spacer} />
-        <div className={styles.mcpActions}>
-          {mcp.scope === "claudeai" && (mcp.status === "needs-auth" || mcp.status === "failed") ? (
-            <span className={styles.cloudHint} title="Authenticate it in the Claude app, then refresh.">
-              Managed by the Claude app
-            </span>
-          ) : null}
-          <ServerScopeToggle server={mcp} target={perms} />
-        </div>
-      </div>
-      {open ? <McpToolPermissions server={mcp} target={perms} /> : null}
-    </div>
-  );
-}
-
-const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
-
 /**
  * Settings → Claude Code → Extensions: the GLOBAL picture every Claude conversation starts from — cloud
  * connectors and MCP servers with their global per-tool permissions, plugins (enabling one
@@ -2888,17 +2784,13 @@ export function GlobalExtensions() {
   const home = useHomeDir();
   const ext = useExtensions(home);
   const mcp = useGlobalMcpStatus(true);
-  const perms = useExtensionScope("global", null, null, null);
   useEffect(() => {
     for (const s of mcp.data ?? []) noteServerTools(s.name, s.tools);
   }, [mcp.data]);
-  const updatePlugin = useUpdatePlugin(home ?? "~", null);
-  const [doc, setDoc] = useState<OpenDoc | null>(null);
-  const [pluginView, setPluginView] = useState<{ plugin: PluginInfo; section: ExplorerSectionKey } | null>(null);
   const [mktOpen, setMktOpen] = useState(false);
 
-  // A plugin toggle only writes settings.json; offer to hot-apply it to the live Claude
-  // conversations, as the ⌘E panel does for its repository.
+  // A plugin switched here writes Claude Code's settings.json; offer to hot-apply it to the
+  // live Claude conversations, as the ⌘E panel does for its repository.
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [reloading, setReloading] = useState(false);
   const pendingWrites = useRef<Promise<unknown>[]>([]);
@@ -2911,9 +2803,9 @@ export function GlobalExtensions() {
     () => resolveGlobalReloadTargets(allConvs, allRepos, allMachines),
     [allConvs, allRepos, allMachines],
   );
-  const togglePlugin = (p: PluginInfo, next: boolean) => {
-    pendingWrites.current.push(perms.setPlugin(p.id, pluginAtScope(p, perms).write(next)).catch(() => {}));
-    setTouched((prev) => (prev.has(p.id) ? prev : new Set(prev).add(p.id)));
+  const onPluginWritten = (pluginId: string, write: Promise<unknown>) => {
+    pendingWrites.current.push(write.catch(() => {}));
+    setTouched((prev) => (prev.has(pluginId) ? prev : new Set(prev).add(pluginId)));
   };
   const reloadAll = async () => {
     setReloading(true);
@@ -2940,13 +2832,6 @@ export function GlobalExtensions() {
     }
   };
 
-  // The home directory is not a project: only what is global shows here.
-  const servers = (mcp.data ?? []).filter((m) => m.scope === "claudeai" || m.scope === "user");
-  const groups = bucketizeLive(servers);
-  const plugins = (ext.data?.plugins ?? []).filter((p) => visibleAtScope("global", p.scope));
-  const skills = (ext.data?.skills ?? []).filter((s) => s.source == null && s.scope === "user");
-  const agents = (ext.data?.agents ?? []).filter((a) => a.source == null && a.scope === "user");
-
   return (
     <div className={styles.globalBody}>
       {touched.size > 0 && (liveConvs.length > 0 || onServer > 0) ? (
@@ -2961,111 +2846,27 @@ export function GlobalExtensions() {
           note={serverReloadNote(onServer, skippedServers) ?? undefined}
         />
       ) : null}
-      <div className={styles.section}>
-        <div className={styles.sectionH}>
-          <Ico name="globe" className="sm" />
-          <span className={styles.sectionT}>Connectors &amp; MCP servers</span>
-          <span className={styles.sectionC}>{servers.length}</span>
-          <span className={styles.spacer} />
-          <button
-            className={styles.actBtn}
-            onClick={() => void openUrl(CLAUDE_CONNECTORS_URL)}
-            title="Cloud connectors are added and signed in to on claude.ai; they then show up here."
-          >
-            Add connectors on claude.ai
-          </button>
-          <button
-            className={styles.iconBtn}
-            onClick={() => void mcp.refetch()}
-            disabled={mcp.isFetching}
-            title="Refresh"
-            aria-label="Refresh"
-          >
-            <Ico name="refresh" className={"sm" + (mcp.isFetching ? " " + styles.spin : "")} />
-          </button>
-        </div>
-        {mcp.isLoading ? (
-          <div className={styles.sectionEmpty}>Starting Claude to list your connectors — a few seconds…</div>
-        ) : mcp.isError ? (
-          <div className={styles.error}>Unable to list the MCP servers: {(mcp.error as Error).message}</div>
-        ) : servers.length === 0 ? (
-          <div className={styles.sectionEmpty}>No cloud connector or user-level MCP server.</div>
-        ) : (
-          groups.map((g) => (
-            <div key={g.bucket} className={styles.bucket}>
-              <div className={styles.bucketH}>
-                <span>{BUCKET_LABEL[g.bucket]}</span>
-                <span className={styles.bucketC}>{g.items.length}</span>
-              </div>
-              <div className={styles.list}>
-                {g.items.map((m) => (
-                  <GlobalMcpRow key={`${m.scope ?? ""}:${m.name}`} mcp={m} perms={perms} />
-                ))}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-      {ext.isError ? (
-        <div className={styles.error}>Unable to read the extensions configuration: {(ext.error as Error).message}</div>
+      {mcp.isLoading ? (
+        <div className={styles.sectionEmpty}>Starting Claude to list your connectors — a few seconds…</div>
       ) : null}
-      {perms.error ? <div className={styles.error}>{perms.error}</div> : null}
-      <PluginUpdateOutcome mutation={updatePlugin} />
-      <Section
-        icon="layers"
-        title="Plugins"
-        count={plugins.length}
-        empty={ext.isLoading ? "Loading…" : "No plugin installed."}
-        action={<MarketplacesButton updates={totalUpdates(plugins)} onOpen={() => setMktOpen(true)} />}
-      >
-        {plugins.map((p) => {
-          const at = pluginAtScope(p, perms);
-          return (
-            <PluginRow
-              key={p.id}
-              plugin={{ ...p, enabled: at.enabled }}
-              busy={perms.pending}
-              onToggle={(enabled) => togglePlugin(p, enabled)}
-              toggleTitle={at.title}
-              toggleLocked={at.locked}
-              note={at.note}
-              onOpen={() => setPluginView({ plugin: p, section: "skills" })}
-              onUpdate={() => updatePlugin.mutate({ pluginId: p.id, scope: cliScope(p.scope) })}
-              updating={updatePlugin.isPending && updatePlugin.variables?.pluginId === p.id}
-              anyUpdating={updatePlugin.isPending}
-            />
-          );
-        })}
-      </Section>
-      <Section icon="spark" title="Your skills" count={skills.length} empty="No skill in ~/.claude/skills.">
-        {skills.map((s) => (
-          <SkillRow
-            key={s.path}
-            skill={s}
-            onOpen={() => setDoc({ name: s.name, source: CONFIG_SCOPE_LABEL[s.scope], path: s.path, description: s.description })}
-          />
-        ))}
-      </Section>
-      <Section icon="grid" title="Your sub-agents" count={agents.length} empty="No sub-agent in ~/.claude/agents.">
-        {agents.map((a) => (
-          <AgentRow
-            key={a.path}
-            agent={a}
-            onOpen={() => setDoc({ name: a.name, source: CONFIG_SCOPE_LABEL[a.scope], path: a.path, description: a.description })}
-          />
-        ))}
-      </Section>
-      {pluginView ? (
-        <PluginExplorer
-          plugin={pluginView.plugin}
-          initialSection={pluginView.section}
-          repoPath={home ?? "~"}
-          codexMeta={null}
-          onClose={() => setPluginView(null)}
+      <div className={styles.settingsFrame}>
+        <ExtensionsInventory
+          lens="settings"
+          path={home}
+          repoId={null}
+          convId={null}
+          handle={null}
+          snapshot={ext}
+          live={mcp.data ? mcp : null}
+          loadedAgents={null}
+          onGlobalPluginWrite={onPluginWritten}
+          onOpenMarketplaces={() => setMktOpen(true)}
+          resetToken="settings"
         />
+      </div>
+      {mktOpen ? (
+        <MarketplacesPage path={home ?? "~"} plugins={ext.data?.plugins ?? []} onClose={() => setMktOpen(false)} />
       ) : null}
-      {doc ? <DocViewer doc={doc} onClose={() => setDoc(null)} /> : null}
-      {mktOpen ? <MarketplacesPage path={home ?? "~"} plugins={plugins} onClose={() => setMktOpen(false)} /> : null}
     </div>
   );
 }
