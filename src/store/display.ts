@@ -137,6 +137,11 @@ export interface DisplayPrefs {
    *  Set from Settings → Display → Composer. */
   promptSuggestions: boolean;
 
+  /** After you stop a turn, the composer's stop button becomes a small play button that sends
+   *  "Continue" (empty box only — typing brings the send button back). ON by default.
+   *  Set from Settings → Display → Composer. */
+  continueAfterStop: boolean;
+
   /** Above the composer of a new, still empty conversation on this Mac: offer to run it on a
    *  paired server instead (the server launch moves the repository's exact state there). ON
    *  by default; off hides the offer everywhere. Claude only. Set from Settings → Conversation
@@ -451,6 +456,7 @@ const DEFAULTS: DisplayPrefs = {
   agentCreationToasts: true,
   showLastMessagePreview: true,
   promptSuggestions: true,
+  continueAfterStop: true,
   serverLaunchInvite: true,
   conversationSidePanel: true,
   sidePanelFitContent: false,
@@ -560,6 +566,7 @@ export const useDisplay = create<DisplayState>((set) => ({
         agentCreationToasts: patch.agentCreationToasts ?? s.agentCreationToasts,
         showLastMessagePreview: patch.showLastMessagePreview ?? s.showLastMessagePreview,
         promptSuggestions: patch.promptSuggestions ?? s.promptSuggestions,
+        continueAfterStop: patch.continueAfterStop ?? s.continueAfterStop,
         serverLaunchInvite: patch.serverLaunchInvite ?? s.serverLaunchInvite,
         conversationSidePanel: patch.conversationSidePanel ?? s.conversationSidePanel,
         sidePanelFitContent: patch.sidePanelFitContent ?? s.sidePanelFitContent,

@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -45,6 +46,7 @@ import {
   usePromptSuggestions,
 } from "../../store/promptSuggestions";
 import { useDisplay, useEffectiveCleanOutput } from "../../store/display";
+import { CONTINUE_GUARD_MS, CONTINUE_MESSAGE, useLastTurnWasStopped } from "./continueAfterStop";
 import { useWidgetOn } from "../../store/sidePanelWidgetsStore";
 import { effectiveCwd } from "../git/worktree";
 import { openInIdeBlockedReason } from "../ide/openInIde";
@@ -471,6 +473,22 @@ export const ConductorComposer = forwardRef<
     showsGhost({ suggestion, text, attachments: attachments.length, busy, enabled: suggestionsOn })
       ? suggestion
       : null;
+
+  // ---- "Continue" after a stop --------------------------------------------
+  // The turn the user stopped is the last thing in the thread and the box holds nothing to
+  // send: the stop button's place offers to carry on rather than a send button with no use.
+  const emptyBox = !text.trim() && attachments.length === 0 && !attaching;
+  const continueOn = useDisplay((s) => s.continueAfterStop);
+  const stopped = useLastTurnWasStopped(session);
+  const offersContinue = continueOn && stopped && !busy && emptyBox;
+  // When the turn ended under our eyes — see CONTINUE_GUARD_MS.
+  const turnEndedAt = useRef(0);
+  useLayoutEffect(() => {
+    if (!busy) return;
+    return () => {
+      turnEndedAt.current = Date.now();
+    };
+  }, [busy]);
 
   // Escape dismisses the suggestion — while the box is focused, so Escape elsewhere still
   // reaches its own layer. Window CAPTURE for the same reason as the `/` menu above (the
@@ -1455,10 +1473,23 @@ export const ConductorComposer = forwardRef<
         {/* While busy with an empty box (no text AND no attachments), the action is
             "interrupt". As soon as there is something to send — text or a joined image,
             busy or not — it's a send button: a message sent mid-turn is natively queued
-            by the CLI and injected at the next loop boundary. */}
-        {busy && !text.trim() && attachments.length === 0 && !attaching ? (
+            by the CLI and injected at the next loop boundary. Idle with an empty box right
+            after a stop, it is "Continue" (see `offersContinue`). */}
+        {busy && emptyBox ? (
           <button className="cv-send" onClick={() => interrupt.mutate()} title="Interrupt">
             <Ico name="stop" className="sm" />
+          </button>
+        ) : offersContinue ? (
+          <button
+            className={`cv-send ${styles.continue}`}
+            onClick={() => {
+              if (Date.now() - turnEndedAt.current < CONTINUE_GUARD_MS) return;
+              sendText(CONTINUE_MESSAGE);
+            }}
+            title={`Send “${CONTINUE_MESSAGE}”`}
+            aria-label={`Send “${CONTINUE_MESSAGE}”`}
+          >
+            <Ico name="play" className="sm" />
           </button>
         ) : (
           <button
