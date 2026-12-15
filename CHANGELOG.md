@@ -9,6 +9,14 @@ that section and uses it as the GitHub release description, which the app displa
 as-is. The install instructions block (after the `<!-- gh-only -->` marker) is added
 by `release.yml` and stays **only** on the GitHub page — it does not appear in the app.
 
+## v2.25.0
+
+- **New Extensions screen**: MCP servers and connectors, skills, sub-agents and plugins now live in one place — the same screen from a conversation, a repository or Settings, with each item's details alongside.
+- **Plugins and skills from the Claude app**: what you added in the Claude app or on claude.ai is now listed too, with the status of the MCP servers that plugins bring.
+- **On or off at the level you want**: turn any MCP server, plugin, skill or sub-agent on or off everywhere, for one repository or for a single conversation.
+- **Continue after a stop**: when you stop an agent, the stop button becomes a play button — one click sends "Continue". Can be turned off in Settings → Display → Composer.
+- **Soft is the new default thread layout**: conversations in Classic move to Soft once with this update. To go back: Settings → Display → Thread → Thread layout.
+
 ## v2.24.0
 
 - **Thread layouts**: pick how a conversation looks — Classic, Soft or Instrument. Settings → General → Display → Thread → Layout.
