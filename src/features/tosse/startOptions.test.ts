@@ -115,6 +115,7 @@ function task(id: string, status: string, over: Partial<TosseTask> = {}): TosseT
     priority: "Moyenne",
     kind: "Dev",
     assignedTo: "Alexandre",
+    assignees: ["Alexandre"],
     dueDate: null,
     notes: null,
     subtaskCount: 0,

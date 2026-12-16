@@ -2185,6 +2185,36 @@ pub async fn tosse_set_task_status(task_id: String, status: String) -> Result<()
         .map_err(|e| e.to_string())
 }
 
+/// Postpone a task: move it to `status` (« À faire ») with a new start date-time, in ONE
+/// write — the Flight Deck's « Postpone », always a human's click.
+#[tauri::command]
+#[specta::specta]
+pub async fn tosse_reschedule_task(task_id: String, status: String, due_date: String) -> Result<(), String> {
+    crate::tosse::reschedule_task(&task_id, &status, &due_date)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Record that a task is blocked by another one — the Flight Deck's « Blocked by… », a
+/// human picking the blocker. The caller moves the task back to « À faire » itself.
+#[tauri::command]
+#[specta::specta]
+pub async fn tosse_add_task_blocker(task_id: String, blocker_id: String) -> Result<(), String> {
+    crate::tosse::add_task_blocker(&task_id, &blocker_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Delete (archive) a task with its subtasks — the Flight Deck's « Delete task », a human's
+/// click in its exit dialog. Nothing in the agent surface calls it.
+#[tauri::command]
+#[specta::specta]
+pub async fn tosse_archive_task(task_id: String) -> Result<(), String> {
+    crate::tosse::archive_task(&task_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Reassign a task (Alexandre / Armand / Les deux) — a human picking a person in the
 /// conversation side panel's task card. Nothing in the agent surface calls it.
 #[tauri::command]

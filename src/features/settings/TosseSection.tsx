@@ -131,7 +131,8 @@ function TosseDisplayPrefs() {
           <>
             Deleting a conversation is normally one click ({chordLabel("⌘Z")} undoes it). This asks first
             when the conversation is the one opened on a task that is{" "}
-            <strong>« En cours »</strong> or <strong>« Review »</strong>.{" "}
+            <strong>« En cours »</strong> — and, with the Flight Deck tracking tasks, asks what
+            happens to the task (postponed, blocked, done or deleted).{" "}
             <strong>On by default.</strong> Off → those delete like any other. The task
             itself is never changed either way, and a <em>running</em> conversation still
             asks — that warning is about stopping a live session, not about TOSSE.

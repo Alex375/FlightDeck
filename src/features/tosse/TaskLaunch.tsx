@@ -46,6 +46,8 @@ interface Pending {
   /** "Start" only: the extra instruction typed in the button's drop-down, carried through
    *  the dialog when one has to be shown (no folder yet, or no pickup skill). */
   extra?: string;
+  /** "deck" only: the opening prompt, already rendered. */
+  opening?: string;
 }
 
 interface LaunchDialogState {
@@ -77,6 +79,8 @@ export interface LaunchOptions {
    *  moves the default (the pin), except when there is no default yet: then the first
    *  answer becomes it, exactly as the dialog's first choice does. */
   repoId?: string;
+  /** "deck" only: the opening prompt, already rendered for this task. */
+  opening?: string;
 }
 
 interface TaskLaunchApi {
@@ -187,7 +191,7 @@ export function TaskLaunchProvider({
 
   const launch = useCallback(
     (task: LaunchTask, projectId: string | null, mode: LaunchMode, opts: LaunchOptions = {}) => {
-      const { extra } = opts;
+      const { extra, opening } = opts;
       setError(null);
       // No short-circuit to an existing conversation: these two buttons MEAN "another
       // one", and the surface offers "Open" separately for the ones already there.
@@ -196,7 +200,7 @@ export function TaskLaunchProvider({
       const { repoId, rememberAsDefault } = launchTarget(resolution, repos, projectId, opts.repoId);
       // "Discuss" always asks: the question is the point of the button.
       if (mode === "discuss" || !repoId) {
-        openDialog({ mode, task, projectId, repoId, pickup: null, extra });
+        openDialog({ mode, task, projectId, repoId, pickup: null, extra, opening });
         return;
       }
       const repo = repos.find((r) => r.id === repoId);
@@ -210,10 +214,12 @@ export function TaskLaunchProvider({
       const pickup = repo ? pickupSupportFromCache(repoPlace(repo)) : "unknown";
       // On a server, "no session has run there yet" goes in one click too: the TOSSE plugin
       // is assumed on (see `remotePickup`), and the launch checks it once the session starts.
-      const ready = pickup === "available" || (!!repo?.machineId && pickup === "unknown");
+      // The deck's opening prompt is prose: it needs no skill, so it never waits on one.
+      const ready =
+        mode === "deck" || pickup === "available" || (!!repo?.machineId && pickup === "unknown");
       if (!ready) {
         // `repoId`, not the default: a place picked in the drop-down must reach the dialog.
-        openDialog({ mode, task, projectId, repoId, pickup, extra });
+        openDialog({ mode, task, projectId, repoId, pickup, extra, opening });
         return;
       }
       setBusyTaskId(task.id);
@@ -222,7 +228,7 @@ export function TaskLaunchProvider({
       // through — a launch that failed (a server that is down) must not leave the project
       // defaulting to the place that just failed, with nothing saying so. A refused write is
       // said in the toast, never dropped.
-      void launchTaskConversation({ task, repoId, mode, extra })
+      void launchTaskConversation({ task, repoId, mode, extra, opening })
         .then(async (out) => {
           const pinError =
             rememberAsDefault && projectId
@@ -362,6 +368,9 @@ function TaskLaunchDialog({
   const serverMark = remoteMarkFor(machineId, machines);
   const serverName = serverMark.kind === "remote" ? serverMark.label : "this server";
   const starting = pending.mode === "pickup";
+  // The Flight Deck opening a task's conversation: a folder is all it asks — the prompt is
+  // the configured opening one, nothing to type.
+  const deck = pending.mode === "deck";
   // Whether the folder this launch uses becomes the project's DEFAULT (its pin). Only ever
   // by the user's own hand — the pin toggle beside the folder — with one exception: a
   // project with no default yet takes the first answer, so the question is asked once.
@@ -495,6 +504,7 @@ function TaskLaunchDialog({
         mode: pending.mode,
         question,
         extra: pending.extra,
+        opening: pending.opening,
         plugin: scan && scan.path === targetPath ? scan.plugin : undefined,
       });
       // Remember the folder FOR THE PROJECT when it is to become the default (see
@@ -550,7 +560,7 @@ function TaskLaunchDialog({
         <div className={card.head}>
           <TosseCrmMark className={card.headMark} />
           <span className={card.title}>
-            {starting ? "Start" : "Discuss"}
+            {starting ? "Start" : deck ? "Open the conversation" : "Discuss"}
             <span className={card.titleRepo}> · {pending.task.title}</span>
           </span>
           <button type="button" className={card.iconBtn} title="Close (Esc)" onClick={onClose}>
@@ -599,14 +609,14 @@ function TaskLaunchDialog({
                   setChanging(false);
                   // "Start" has nothing else to ask, so one click goes all the way.
                   // "Discuss" only selects: the question field below is the point of it.
-                  return starting ? go(id) : undefined;
+                  return starting || deck ? go(id) : undefined;
                 }}
               />
             )}
           </div>
 
           {/* ── The question, for "Discuss" ── */}
-          {!starting ? (
+          {pending.mode === "discuss" ? (
             <div className={s.section}>
               <div className={s.sectionTitle}>What do you want to think through?</div>
               {/* The hint sits ABOVE the field, not under it: on a short window the body
@@ -635,7 +645,7 @@ function TaskLaunchDialog({
           {/* ── Nothing installed provides the skills: the conversation opens without them ──
               Only for "Discuss": "Start" says it below, in the terms that matter there
               (which prompt gets sent instead). */}
-          {!starting && repo && !remote && provider === null ? (
+          {pending.mode === "discuss" && repo && !remote && provider === null ? (
             <div className={card.problem}>
               <Ico name="alert" className="sm" />
               <div>
@@ -654,7 +664,7 @@ function TaskLaunchDialog({
               REPORTED the skills missing. "Unknown" (no conversation has run there yet) is
               the usual answer, and the TOSSE plugin is then assumed on (see
               `remotePickup`): warning about it on every remote launch would be noise. ── */}
-          {!starting && repo && remote && pickup === "absent" ? (
+          {pending.mode === "discuss" && repo && remote && pickup === "absent" ? (
             <div className={card.problem}>
               <Ico name="alert" className="sm" />
               <div>
@@ -742,7 +752,7 @@ function TaskLaunchDialog({
               disabled={busy || !repoId}
               onClick={() => void go()}
             >
-              {sending ? "Opening…" : starting ? "Start" : "Discuss"}
+              {sending ? "Opening…" : starting ? "Start" : deck ? "Open" : "Discuss"}
             </button>
           )}
         </div>

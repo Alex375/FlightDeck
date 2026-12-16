@@ -784,6 +784,42 @@ async tosseSetTaskStatus(taskId: string, status: string) : Promise<Result<null, 
 }
 },
 /**
+ * Postpone a task: move it to `status` (« À faire ») with a new start date-time, in ONE
+ * write — the Flight Deck's « Postpone », always a human's click.
+ */
+async tosseRescheduleTask(taskId: string, status: string, dueDate: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tosse_reschedule_task", { taskId, status, dueDate }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Record that a task is blocked by another one — the Flight Deck's « Blocked by… », a
+ * human picking the blocker. The caller moves the task back to « À faire » itself.
+ */
+async tosseAddTaskBlocker(taskId: string, blockerId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tosse_add_task_blocker", { taskId, blockerId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete (archive) a task with its subtasks — the Flight Deck's « Delete task », a human's
+ * click in its exit dialog. Nothing in the agent surface calls it.
+ */
+async tosseArchiveTask(taskId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tosse_archive_task", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Reassign a task (Alexandre / Armand / Les deux) — a human picking a person in the
  * conversation side panel's task card. Nothing in the agent surface calls it.
  */
@@ -8608,7 +8644,19 @@ status: string; priority: string | null;
  * The CRM's `type` field (`"Code"`, `"Admin"`…). Renamed because `type` is a Rust
  * keyword; the wire name is handled by the parser, not by serde.
  */
-kind: string | null; assignedTo: string | null; dueDate: string | null; notes: string | null; subtaskCount: number; subtaskDone: number }
+kind: string | null; assignedTo: string | null; 
+/**
+ * Who the task is assigned to, by display name (`assignees[].name`) — what the Flight
+ * Deck reads to keep the tasks of the person signed in. Empty for an unassigned task,
+ * and for a payload that predates multi-assignment (then only `assigned_to` speaks).
+ */
+assignees: string[]; 
+/**
+ * When work on the task STARTS (« à traiter à partir du »), as the CRM sends it: an ISO
+ * date-time. A legacy date-only value comes back at 00:00 UTC. Not a deadline any more —
+ * the CRM moves a task to « En cours » on its own once this moment has passed.
+ */
+dueDate: string | null; notes: string | null; subtaskCount: number; subtaskDone: number }
 /**
  * Everything the detail panel shows for one task (`GET /api/v1/tasks/:id`).
  */

@@ -6,7 +6,7 @@
 // grouping is shared, not the order. When the "auto reorder" toggles are off, the order
 // is instead the user's MANUAL drag arrangement (see useFleetLanes / useSurfaceOrderDnd).
 // Each card reuses the same status/todo/context selectors as the conversation view.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDomFind } from "../find/useDomFind";
 import { DndContext, DragOverlay } from "@dnd-kit/core";
 import {
@@ -35,11 +35,13 @@ import {
 } from "../../ui/orderDnd";
 import { FleetReadout } from "../../ui/FleetReadout";
 import { StreamCard } from "./StreamCard";
+import { TaskDeck } from "./tasks/TaskDeck";
+import { useDeckGate } from "./tasks/deckRuntime";
 
 /** A coarse clock ticking every 30s so the relative "last activity" stamps on
  *  idle/off/review cards advance even when nothing else re-renders them. One
  *  interval for the whole grid (cheaper than one per card), scoped to mount. */
-function useNow(periodMs = 30_000): number {
+export function useNow(periodMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), periodMs);
@@ -143,9 +145,42 @@ function DragGhost({ active, lanes }: { active: ActiveDrag; lanes: { repo: Repo;
   );
 }
 
+/**
+ * The Flight Deck. With TOSSE connected (and its task mode on) it tracks TASKS — the ones in
+ * progress, each with its conversation, and the ones coming up (see `TaskDeck`). Otherwise
+ * it is the grid of conversation cards it has always been.
+ */
 export function FlightDeck({ onOpen }: { onOpen: (id: string) => void }) {
+  const { enabled } = useDeckGate();
+  return enabled ? <TaskDeck onOpen={onOpen} /> : <ConversationDeck onOpen={onOpen} />;
+}
+
+/**
+ * The conversation cards, grouped by repository. The whole Flight Deck when it does not
+ * track tasks; on the task deck, the `embedded` list of the conversations no task in
+ * progress carries (`exclude` filters the others out).
+ */
+export function ConversationDeck({
+  onOpen,
+  exclude,
+  embedded = false,
+}: {
+  onOpen: (id: string) => void;
+  exclude?: (c: Conversation) => boolean;
+  embedded?: boolean;
+}) {
+  const lanes = useFleetLanes();
+  const filtered = useMemo(
+    () =>
+      exclude
+        ? lanes
+            .map((g) => ({ ...g, conversations: g.conversations.filter((c) => !exclude(c)) }))
+            .filter((g) => g.conversations.length > 0)
+        : lanes,
+    [lanes, exclude],
+  );
   const { displayGroups: groups, sensors, onDragStart, onDragEnd, onDragCancel, active } =
-    useSurfaceOrderDnd("flightdeck", useFleetLanes());
+    useSurfaceOrderDnd("flightdeck", filtered);
   const now = useNow();
   const showReadout = useDisplay((s) => s.fleetBannerFlightDeck);
   // ⌘F on the deck searches the cards (titles, last messages, questions…) and scrolls the lanes
@@ -158,8 +193,27 @@ export function FlightDeck({ onOpen }: { onOpen: (id: string) => void }) {
     root: () => scrollRef.current,
     scope: { label: "Flight Deck", icon: "grid" },
     fallbackRank: 1,
-    enabled: groups.length > 0,
+    enabled: groups.length > 0 && !embedded,
   });
+
+  if (embedded) {
+    return groups.length === 0 ? null : (
+      <DndContext
+        sensors={sensors}
+        collisionDetection={orderCollisionDetection}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragCancel={onDragCancel}
+      >
+        <SortableContext items={groups.map((g) => g.repo.id)} strategy={verticalListSortingStrategy}>
+          {groups.map(({ repo, conversations }) => (
+            <RepoLane key={repo.id} repo={repo} conversations={conversations} now={now} onOpen={onOpen} />
+          ))}
+        </SortableContext>
+        <DragOverlay>{active ? <DragGhost active={active} lanes={groups} /> : null}</DragOverlay>
+      </DndContext>
+    );
+  }
 
   if (groups.length === 0) {
     return (

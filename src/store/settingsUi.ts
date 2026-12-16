@@ -9,6 +9,9 @@ export type SettingsSection =
   /** You and this machine: the accounts your agents sign in with, and the anti-sleep hold. */
   | "general"
   | "tosse"
+  /** The Flight Deck: whether it tracks TOSSE tasks, what it opens and closes on its own,
+   *  and the prompt a task's conversation opens with. */
+  | "flightdeck"
   /** Everything about what the app SHOWS and how it reads: the app's look and motion, the
    *  thread (including Markdown), timings, the composer bar, the model picker, and the
    *  manual ordering of conversations/cards. Was a sub-tab of General plus three separate

@@ -1,0 +1,395 @@
+/* The task deck. Same page chrome as the conversation deck (.ag-page / .ag-scroll); the
+   sections and task cards are its own. Colours come from the existing tokens only. */
+
+.scroll {
+  padding-top: 12px;
+}
+
+/* ── Toolbar ── */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px 4px;
+}
+.spacer {
+  flex: 1 1 auto;
+}
+.scope {
+  display: inline-flex;
+  border: 1px solid var(--wf-line-2);
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--wf-panel);
+}
+.seg {
+  height: 24px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wf-tx-lo);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.seg:hover {
+  color: var(--text-primary);
+}
+.segOn {
+  background: var(--wf-panel-2);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--wf-line-2);
+}
+.note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--wf-att);
+}
+.spin {
+  animation: deck-spin 0.9s linear infinite;
+}
+@keyframes deck-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.problem {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 10px 2px 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 12px;
+}
+
+/* ── Sections ── */
+.section {
+  padding-top: 18px;
+}
+.h,
+.hToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 11px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.01em;
+}
+.hToggle {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.hHint {
+  font-weight: 400;
+  color: var(--wf-tx-xlo, var(--wf-tx-lo));
+  font-size: 11.5px;
+}
+.chev {
+  transform: rotate(-90deg);
+  transition: transform 0.12s ease;
+}
+.chevOpen {
+  transition: transform 0.12s ease;
+}
+.hDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wf-run);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wf-run) 22%, transparent);
+}
+.count {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--wf-tx-lo);
+}
+.empty {
+  padding: 14px 16px;
+  border: 1px dashed var(--wf-line-2);
+  border-radius: var(--radius-md, 10px);
+  color: var(--wf-tx-lo);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.horizon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--wf-tx-lo);
+}
+.horizon select {
+  height: 24px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--wf-line-2);
+  background: var(--wf-panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+
+/* ── In progress: task cards ── */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--wf-line);
+  border-radius: var(--wf-r-l, 12px);
+  background: var(--wf-panel);
+  min-width: 0;
+}
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+.prio {
+  flex: 0 0 auto;
+  width: 4px;
+  align-self: stretch;
+  min-height: 18px;
+  border-radius: 2px;
+  background: var(--wf-line-2);
+}
+.prio[data-p="Urgente"] {
+  background: var(--error);
+}
+.prio[data-p="Haute"] {
+  background: var(--wf-att);
+}
+.prio[data-p="Moyenne"] {
+  background: var(--wf-run);
+}
+.cardTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 11.5px;
+  color: var(--wf-tx-lo);
+}
+.client {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+.client > :first-child {
+  width: 16px;
+  height: 16px;
+  font-size: 8px;
+}
+.project {
+  color: var(--text-secondary);
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--wf-line-2);
+  font-size: 11px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--wf-line-2);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-hover), color var(--transition-hover),
+    border-color var(--transition-hover);
+}
+.act:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.act:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.actDone:hover:not(:disabled) {
+  border-color: var(--ts-done, var(--wf-run));
+  color: var(--ts-done, var(--wf-run));
+}
+.actIcon {
+  padding: 0 7px;
+  margin-left: auto;
+}
+
+/* The conversation card sits flush inside the task card — a nested surface. */
+.conv > :global(.ag-card) {
+  background: var(--wf-panel-2);
+}
+
+.noConv {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px;
+  border: 1px dashed var(--wf-line-2);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--wf-tx-lo);
+}
+.noConvText {
+  flex: 1 1 200px;
+}
+.convError {
+  flex: 1 1 200px;
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  color: var(--error);
+}
+.openBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--wf-accent);
+  background: var(--wf-accent);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.openBtn:hover {
+  filter: brightness(1.08);
+}
+.pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wf-run);
+  animation: deck-pulse 1.2s ease-in-out infinite;
+}
+@keyframes deck-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* ── Coming up: a list ── */
+.list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--wf-line);
+  border-radius: var(--wf-r-l, 12px);
+  background: var(--wf-panel);
+  overflow: hidden;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--wf-line-2);
+  min-width: 0;
+}
+.row:last-child {
+  border-bottom: none;
+}
+.rowDue {
+  box-shadow: inset 3px 0 0 var(--wf-att);
+}
+.when {
+  flex: 0 0 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.whenAbs {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.whenRel {
+  font-size: 11px;
+  color: var(--wf-tx-lo);
+}
+.rowDue .whenRel {
+  color: var(--wf-att);
+}
+.rowMain {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rowTitle {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rowMeta {
+  font-size: 11px;
+  color: var(--wf-tx-lo);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rowError {
+  font-size: 11px;
+  color: var(--error);
+}

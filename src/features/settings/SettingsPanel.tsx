@@ -60,6 +60,7 @@ import { useClaudeAccount } from "../../ipc/useAccounts";
 import { commands } from "../../ipc/client";
 import { AccountsSection } from "./AccountsSection";
 import { TosseSection } from "./TosseSection";
+import { FlightDeckSection } from "./FlightDeckSection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import {
   AgentControlGroup,
@@ -93,6 +94,9 @@ const TABS: Array<{
   // tab: General → Accounts signs the AGENTS in to their model providers, this signs YOU
   // in to the CRM.
   { id: "tosse", label: "TOSSE", icon: "list", mark: <TosseCrmMark className="sm" /> },
+  // The deck that follows TOSSE tasks: its switches and the prompt each task's
+  // conversation opens with (which agents can also change).
+  { id: "flightdeck", label: "Flight Deck", icon: "grid" },
   // Everything the app SHOWS, behind this tab's sub-tabs: the app's look and motion, the
   // thread (Markdown included), timings, the composer bar, the model picker, and the
   // manual order of conversations and cards. Was a General sub-tab plus two top-level
@@ -437,6 +441,8 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             )}
 
             {!searching && section === "tosse" && <TosseSection />}
+
+            {!searching && section === "flightdeck" && <FlightDeckSection />}
 
             {!searching && section === "display" && (
               <div>

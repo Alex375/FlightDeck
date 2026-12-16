@@ -427,7 +427,7 @@ const MOCK_COMMANDS: SlashCommand[] = [
   { name: "init", description: "Initialize a new CLAUDE.md with codebase documentation", argument_hint: "" },
   { name: "review", description: "Review a pull request", argument_hint: "" },
   { name: "pickup", description: "(tosse-workflow) Start working on a TOSSE task", argument_hint: "<task_id>" },
-  { name: "done", description: "(tosse-workflow) Finish a TOSSE task and move it to review", argument_hint: "" },
+  { name: "done", description: "(tosse-workflow) Finish a TOSSE task — it stays in progress until you mark it done", argument_hint: "" },
   { name: "list-tasks", description: "(tosse-workflow) List the tasks for the current project", argument_hint: "" },
   { name: "algorithmic-art", description: "(example-skills) Creating algorithmic art using p5.js with seeded randomness", argument_hint: "" },
   { name: "canvas-design", description: "(example-skills) Create beautiful visual art in .png and .pdf documents", argument_hint: "" },
@@ -1116,7 +1116,31 @@ function demoTask(
     subtaskCount: 0,
     subtaskDone: 0,
     ...extra,
+    // Derived from the legacy label unless the row names its people itself — the same pair
+    // the CRM sends (`assignedTo` is computed from `assignees` server-side).
+    assignees: extra.assignees ?? demoAssigneesOf(extra.assignedTo === undefined ? "Alexandre" : extra.assignedTo),
   };
+}
+
+/** A demo start date `ms` from now, rounded to the quarter hour. */
+function demoStartIn(ms: number): string {
+  const q = 15 * 60_000;
+  return new Date(Math.round((Date.now() + ms) / q) * q).toISOString();
+}
+
+/** A demo start date tomorrow at `hour`:00, local time. */
+function demoStartTomorrowAt(hour: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(hour, 0, 0, 0);
+  return d.toISOString();
+}
+
+function demoAssigneesOf(label: string | null): string[] {
+  if (!label) return [];
+  if (label === "Les deux") return ["Alexandre", "Armand"];
+  // « MCP de Alexandre » is how the CRM attributes an MCP action — still Alexandre's task.
+  return [label.replace(/^MCP de /, "")];
 }
 
 // One client with a website (its mark resolves to that domain's favicon) and one with
@@ -1152,21 +1176,24 @@ const demoBriefing: TosseBriefing = {
           subtaskCount: 4,
           subtaskDone: 1,
         }),
-        demoTask("t-lot1", "Lot 1 — connexion (OAuth) + onglet Réglages", "Review", {
+        demoTask("t-lot1", "Lot 1 — connexion (OAuth) + onglet Réglages", "En cours", {
           priority: "Haute",
         }),
-        demoTask("t-bypass", "Réglage « autoriser le mode Bypass permissions »", "Review"),
+        demoTask("t-bypass", "Réglage « autoriser le mode Bypass permissions »", "En cours"),
         demoTask("t-workflows", "Affichage live des workflows dans Flight Deck", "À faire", {
           assignedTo: "Les deux",
           subtaskCount: 4,
           subtaskDone: 1,
         }),
+        // Start dates relative to now, so the Flight Deck's "Coming up" list has rows.
         demoTask("t-lot3", "Lot 3 — association conversation ↔ tâche", "À faire", {
           priority: "Haute",
+          dueDate: demoStartIn(3 * 3_600_000),
         }),
         demoTask("t-readme", "Rédiger un README anglais", "À faire", {
           priority: "Basse",
           kind: "Rédaction",
+          dueDate: demoStartTomorrowAt(9),
         }),
       ],
     },
@@ -1180,7 +1207,7 @@ const demoBriefing: TosseBriefing = {
       taskCount: 28,
       taskDone: 16,
       tasks: [
-        demoTask("t-bearer", "Bearer OAuth first-party sur /api/v1/*", "Review", {
+        demoTask("t-bearer", "Bearer OAuth first-party sur /api/v1/*", "En cours", {
           priority: "Urgente",
           // The CRM attributes actions taken through the MCP server this way, and it is how
           // most tasks Claude files show up — so the demo has to exercise that mark too.
@@ -1188,7 +1215,11 @@ const demoBriefing: TosseBriefing = {
         }),
         demoTask("t-changelog", "Page changelog publique", "À faire", { assignedTo: "Armand" }),
         // Nobody on it: the row draws an empty ring to assign from, so the demo needs one.
-        demoTask("t-sitemap", "Sitemap + robots.txt", "À faire", { assignedTo: null }),
+        // Its start has passed but it is still « À faire » — the deck flags it "waiting to start".
+        demoTask("t-sitemap", "Sitemap + robots.txt", "À faire", {
+          assignedTo: null,
+          dueDate: demoStartIn(-2 * 3_600_000),
+        }),
       ],
     },
     {
@@ -1898,7 +1929,9 @@ export const mockCommands = {
   async tosseStatus(): Promise<Result<TosseAccountStatus, string>> {
     return ok({
       connected: true,
-      name: "Demo User",
+      // A real partner's name: the Flight Deck keeps the tasks assigned to the person signed
+      // in, and « Demo User » is nobody's assignee — the demo deck would show nothing.
+      name: "Alexandre",
       email: "demo@example.com",
       signedOutReason: null,
       identityError: null,
@@ -2046,7 +2079,10 @@ export const mockCommands = {
   // exercises the real optimistic-update path (row moves, counts follow) instead of
   // snapping back on the next refetch.
   async tosseBriefing(): Promise<Result<TosseBriefing, string>> {
-    return ok(demoBriefing);
+    // A COPY, like the real IPC (fresh JSON each call): handing back the object the demo
+    // writes mutate in place made a refetch look unchanged to React Query's structural
+    // sharing, so a moved task kept its old place until something else re-rendered.
+    return ok(structuredClone(demoBriefing));
   },
   // The real one is derived from the discovered `authorization_endpoint`; the demo answers
   // the production frontend so "Open in TOSSE" is clickable in a mock run too.
@@ -2090,6 +2126,22 @@ export const mockCommands = {
   },
   // Written INTO the demo task (the briefing's own object), so the refetch that follows the
   // write shows the new person — a mock that only answered ok would hide a lost write.
+  async tosseRescheduleTask(taskId: string, status: string, dueDate: string): Promise<Result<null, string>> {
+    // The real PATCH carries both fields at once — set the start, then move the row the way
+    // a status write does (that is where the board/off-board shuffle lives).
+    const row = demoAllTasks().find((r) => r.task.id === taskId);
+    if (row) row.task.dueDate = new Date(dueDate).toISOString();
+    return mockCommands.tosseSetTaskStatus(taskId, status);
+  },
+  async tosseAddTaskBlocker(taskId: string, blockerId: string): Promise<Result<null, string>> {
+    if (taskId === blockerId) return err("A task cannot block itself");
+    const all = demoAllTasks();
+    if (!all.some((r) => r.task.id === blockerId)) return err("One or both tasks not found");
+    return ok(null);
+  },
+  async tosseArchiveTask(taskId: string): Promise<Result<null, string>> {
+    return mockCommands.tosseSetTaskStatus(taskId, "Archivé");
+  },
   async tosseSetTaskAssignee(taskId: string, assignedTo: string): Promise<Result<null, string>> {
     const found = demoAllTasks().find((row) => row.task.id === taskId);
     if (!found) return err(`no task with id ${taskId}`);
@@ -2191,6 +2243,7 @@ export const mockCommands = {
       priority: priority ?? "Moyenne",
       kind: kind ?? "Code",
       assignedTo: assignedTo ?? "Alexandre",
+      assignees: demoAssigneesOf(assignedTo ?? "Alexandre"),
       dueDate: null,
       notes: null,
       subtaskCount: 0,
@@ -3080,7 +3133,7 @@ export const mockCommands = {
           clean_output: null,
           tosse_task_id: "t-lot1",
           tosse_task_title: "Lot 1 — connexion (OAuth) + onglet Réglages",
-          tosse_task_status: "Review",
+          tosse_task_status: "En cours",
           backend: "codex",
           claude_account_id: null,
         },

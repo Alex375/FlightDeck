@@ -245,6 +245,7 @@ function renderBoard() {
         priority: "Moyenne",
         kind: "Admin",
         assignedTo: "Alexandre",
+        assignees: ["Alexandre"],
         dueDate: null,
         notes: null,
         subtaskCount: 0,

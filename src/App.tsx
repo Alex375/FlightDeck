@@ -24,6 +24,7 @@ import { TosseView } from "./features/tosse/TosseView";
 import { TosseLiveHost } from "./features/tosse/TosseLiveHost";
 import { TosseTaskChip } from "./features/tosse/TosseTaskChip";
 import { LinkedTaskSync } from "./features/tosse/LinkedTaskSync";
+import { DeckAutoOpenHost, DeckConversationsHost } from "./features/flightdeck/tasks/DeckHosts";
 import { useTosseAvailable } from "./ipc/useTosse";
 import { ConversationPanelToggle } from "./features/conversation/ConversationPanelToggle";
 import { HistoryPanel } from "./features/history/HistoryPanel";
@@ -491,6 +492,10 @@ export default function App() {
       {/* Idem (render-null): keeps each linked conversation's copy of its TOSSE task in step
           with the CRM, so the delete warning stops asking about tasks that are already done. */}
       <LinkedTaskSync />
+      {/* Idem (render-null): the task deck's automations — a task landing « En cours » gets
+          its conversation, and a conversation whose task leaves « En cours » is closed. */}
+      <DeckAutoOpenHost />
+      <DeckConversationsHost />
       {/* Idem (render-null): pushes the interface-zoom preference to the OS webview, on
           mount and on every change. */}
       <ZoomHost />

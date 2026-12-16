@@ -676,3 +676,87 @@ export function useCreateTosseTask() {
     onSettled: () => void qc.invalidateQueries({ queryKey: tosseBriefingKey }),
   });
 }
+
+// ── Flight Deck: taking a task OFF the deck ──────────────────────────────────────────
+
+/**
+ * After a write that moved a task, re-stamp the conversations linked to it at once — rather
+ * than one refetch later. That copy is what the Flight Deck watches to close a conversation
+ * whose task just left « En cours » (see `DeckConversationsHost`), so the user who clicked
+ * « Done » sees it happen, not a few seconds afterwards.
+ */
+function restampLinked(taskId: string, title: string | undefined, status: string): void {
+  const conv = useConversationsStore.getState().conversations.find((c) => c.tosseTaskId === taskId);
+  if (!conv) return;
+  refreshLinkedTaskMeta([{ id: taskId, title: title ?? conv.tosseTaskTitle ?? "", status }]);
+}
+
+/** Every cache a move between « En cours » / « À faire » / done / archived can change. */
+function invalidateAfterMove(qc: ReturnType<typeof useQueryClient>): void {
+  void qc.invalidateQueries({ queryKey: tosseBriefingKey });
+  void qc.invalidateQueries({ queryKey: tosseOffBoardKeyPrefix });
+  void qc.invalidateQueries({ queryKey: tosseTaskKeyPrefix });
+}
+
+/**
+ * Postpone a task: back to `status` (« À faire ») with a new start date-time, in ONE write —
+ * the CRM moves it back to « En cours » on its own once that moment has passed.
+ *
+ * Not optimistic: it is a deliberate gesture made from a dialog that shows its own progress,
+ * and a board that briefly lies about a date is worse than a spinner.
+ */
+export function useRescheduleTosseTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { taskId: string; status: string; dueDate: string; title?: string }): Promise<null> =>
+      unwrap(commands.tosseRescheduleTask(v.taskId, v.status, v.dueDate)),
+    onSuccess: (_d, v) => restampLinked(v.taskId, v.title, v.status),
+    onSettled: () => invalidateAfterMove(qc),
+  });
+}
+
+/**
+ * Mark a task as blocked by another one, and move it to `status` (« À faire »): the CRM keeps
+ * it there until the blocker is done, then moves it back to « En cours ».
+ *
+ * Two writes, in the order that fails safe: the relation FIRST — a refused relation (a cycle,
+ * an unknown task) leaves the task exactly where it was. If the relation went through but
+ * the status did not, the error says so, because « blocked but still in progress » is a
+ * state the user must hear about, not discover.
+ */
+export function useBlockTosseTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { taskId: string; blockerId: string; status: string; title?: string }): Promise<null> => {
+      await unwrap(commands.tosseAddTaskBlocker(v.taskId, v.blockerId));
+      try {
+        await unwrap(commands.tosseSetTaskStatus(v.taskId, v.status));
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e);
+        throw new Error(`The blocker was recorded, but the task could not be moved to « ${v.status} »: ${why}`);
+      }
+      return null;
+    },
+    onSuccess: (_d, v) => restampLinked(v.taskId, v.title, v.status),
+    onSettled: () => invalidateAfterMove(qc),
+  });
+}
+
+/**
+ * Move a task to a status from the Flight Deck (« Fait », « Archivé », « En cours »), and
+ * re-stamp its conversations right away. Same write as the board's status menu, without its
+ * optimistic patch: the deck shows the gesture's own progress instead.
+ */
+export function useMoveDeckTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { taskId: string; status: string; title?: string }): Promise<null> =>
+      // « Archivé » is the CRM's DELETE (it archives the subtasks too and frees what the task
+      // was blocking); any other status is a plain write.
+      v.status === "Archivé"
+        ? unwrap(commands.tosseArchiveTask(v.taskId))
+        : unwrap(commands.tosseSetTaskStatus(v.taskId, v.status)),
+    onSuccess: (_d, v) => restampLinked(v.taskId, v.title, v.status),
+    onSettled: () => invalidateAfterMove(qc),
+  });
+}

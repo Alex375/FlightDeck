@@ -520,6 +520,35 @@ pub fn for_surface(surface: Surface) -> Vec<ToolSpec> {
                     schema: obj(json!({}), &[]),
                 },
                 ToolSpec {
+                    name: "get_task_opening_prompt",
+                    description: "Read the opening prompt: the first message Flight Deck sends \
+                        in the conversation it opens for a TOSSE task that moves to « En cours ». \
+                        Returns the current text, whether it is the built-in one, the built-in \
+                        text, and the placeholders it may use.",
+                    kind: ToolKind::Front,
+                    schema: obj(json!({}), &[]),
+                },
+                ToolSpec {
+                    name: "set_task_opening_prompt",
+                    description: "Replace the opening prompt Flight Deck sends to every new task \
+                        conversation (the user can see and edit it in Settings → Flight Deck). \
+                        Read it first with get_task_opening_prompt and change it only when the \
+                        user asks. Placeholders: {{task}} (the task's facts — keep it, or \
+                        {{task_id}}, or the facts are appended), {{task_id}}, {{task_title}}, \
+                        {{project}}. `reset: true` restores the built-in prompt. Applies to \
+                        conversations opened from now on.",
+                    kind: ToolKind::Front,
+                    schema: obj(
+                        json!({
+                            "prompt": { "type": "string",
+                                "description": "The new prompt, in full (at most 20000 characters)." },
+                            "reset": { "type": "boolean",
+                                "description": "Restore the built-in prompt instead (default false)." },
+                        }),
+                        &[],
+                    ),
+                },
+                ToolSpec {
                     name: "add_repo",
                     description: "Register a repository/folder of THIS Mac in the app's \
                         sidebar so conversations can be created in it. Idempotent by path \
@@ -832,7 +861,8 @@ mod tests {
             "remove_conversation", "search_past_conversations", "reopen_conversation",
         ];
         let app_only = [
-            "whoami", "link_tosse_task", "unlink_tosse_task", "add_repo", "open_file", "open_diff",
+            "whoami", "link_tosse_task", "unlink_tosse_task", "get_task_opening_prompt",
+            "set_task_opening_prompt", "add_repo", "open_file", "open_diff",
             "open_view", "open_panel", "notify_user", "watch_conversation", "unwatch_conversation",
             "wait_for_conversation",
         ];

@@ -41,6 +41,7 @@ function task(id: string, status: string, extra: Partial<TosseTask> = {}): Tosse
     priority: "Moyenne",
     kind: "Code",
     assignedTo: "Alexandre",
+    assignees: ["Alexandre"],
     dueDate: null,
     notes: null,
     subtaskCount: 0,
@@ -100,16 +101,16 @@ describe("statusSections", () => {
   it("orders sections running-first, as the CRM briefing does", () => {
     const sections = statusSections([
       task("a", "À faire"),
-      task("b", "Review"),
+      task("b", "En attente"),
       task("c", "En cours"),
     ]);
-    expect(sections.map((s) => s.status)).toEqual(["En cours", "Review", "À faire"]);
+    expect(sections.map((s) => s.status)).toEqual(["En cours", "À faire", "En attente"]);
   });
 
   it("drops empty sections instead of rendering a fixed skeleton", () => {
-    const sections = statusSections([task("a", "Review")]);
+    const sections = statusSections([task("a", "À faire")]);
     expect(sections).toHaveLength(1);
-    expect(sections[0].status).toBe("Review");
+    expect(sections[0].status).toBe("À faire");
   });
 
   it("keeps a status it doesn't know about rather than dropping the task", () => {
@@ -201,7 +202,10 @@ describe("projectActions", () => {
 });
 
 describe("taskQuickAction", () => {
-  it("closes a reviewed task in one click", () => {
+  // « Review » left the CRM: a task is in progress until a human marks it done, so the
+  // in-progress row is the one that closes in one click (a legacy « Review » task too).
+  it("closes an in-progress task in one click", () => {
+    expect(taskQuickAction("En cours")).toEqual({ label: "Done", next: "Fait", tone: "done" });
     expect(taskQuickAction("Review")).toEqual({ label: "Done", next: "Fait", tone: "done" });
   });
 
@@ -210,7 +214,7 @@ describe("taskQuickAction", () => {
   // a task already has its own gesture (the Start button, which goes through /pickup).
   // Every one of these statuses stays reachable through the row's dot menu.
   it("offers nothing on any other status", () => {
-    for (const status of ["À faire", "En cours", "En attente", "Backlog", "Fait"]) {
+    for (const status of ["À faire", "En attente", "Backlog", "Fait"]) {
       expect(taskQuickAction(status)).toBeNull();
     }
     // An unknown status from a CRM that gained one must fall through, not throw.
@@ -220,14 +224,14 @@ describe("taskQuickAction", () => {
   // The button writes a status the dot menu also offers; if the two ever disagreed, one of
   // them would be writing a value the CRM does not have.
   it("writes a status the menu itself offers", () => {
-    const quick = taskQuickAction("Review");
+    const quick = taskQuickAction("En cours");
     expect(TASK_STATUS_CHOICES).toContain(quick?.next);
   });
 
   // `Fait` is off the board, so the row must LEAVE the list rather than reappear under a
   // "Fait" heading that the briefing never sends.
   it("moves the task off the board", () => {
-    expect(STATUSES_OFF_THE_BOARD).toContain(taskQuickAction("Review")?.next);
+    expect(STATUSES_OFF_THE_BOARD).toContain(taskQuickAction("En cours")?.next);
   });
 });
 
@@ -246,8 +250,9 @@ describe("taskStatusActions", () => {
     expect(taskStatusActions("En cours")).toEqual([
       { label: "Mark as Done", next: "Fait", tone: "done" },
     ]);
+    // A legacy « Review » task (CRM not yet migrated) is offered what « En cours » is.
     expect(taskStatusActions("Review")).toEqual([
-      { label: "Approve & Done", next: "Fait", tone: "done" },
+      { label: "Mark as Done", next: "Fait", tone: "done" },
     ]);
   });
 
@@ -271,11 +276,12 @@ describe("taskStatusActions", () => {
     }
   });
 
-  // The repo rule — subtasks go straight to « Fait », only parents pass through « Review » —
-  // needs no special case here BECAUSE the ladder never routes through « Review »: a running
-  // task closes directly. This test is the tripwire on that reasoning, not decoration.
-  it("never routes a running task through Review", () => {
-    expect(taskStatusActions("En cours").map((a) => a.next)).not.toContain("Review");
+  // « Review » no longer exists in the CRM: nothing may write it.
+  it("never writes Review", () => {
+    expect(TASK_STATUS_CHOICES).not.toContain("Review");
+    for (const status of [...TASK_STATUS_CHOICES, "Review"]) {
+      expect(taskStatusActions(status).map((a) => a.next)).not.toContain("Review");
+    }
   });
 
   // Only the move that STARTS work asks about blockers. Closing a blocked task is a
@@ -287,7 +293,7 @@ describe("taskStatusActions", () => {
   });
 
   // The panel is the only surface that grew buttons (2026-09-07): the ROW still offers the
-  // single « Done » from « Review » and nothing else. Asserted together so a later change
+  // single « Done » from « En cours » and nothing else. Asserted together so a later change
   // that generalises the row has to come here and say so.
   it("is wider than what the row offers", () => {
     expect(taskQuickAction("À faire")).toBeNull();
@@ -426,16 +432,17 @@ describe("toolbar totals", () => {
 });
 
 describe("section headings", () => {
-  // The CRM's Briefing titles the Review column « En revue » while the status VALUE stays
-  // « Review » — the two must not be conflated, or a status write would send a name the
-  // server does not know.
-  it("renames only Review, and only as a heading", () => {
-    expect(sectionLabel("Review")).toBe("En revue");
+  it("heads a section with its status", () => {
     expect(sectionLabel("En cours")).toBe("En cours");
     expect(sectionLabel("À faire")).toBe("À faire");
-    // The value written to the CRM is untouched.
-    expect(TASK_STATUS_CHOICES).toContain("Review");
-    expect(TASK_STATUS_CHOICES).not.toContain("En revue");
+  });
+
+  // A task still in the retired « Review » status shows up under « En cours », never in a
+  // section of its own.
+  it("folds a legacy Review task into En cours", () => {
+    const sections = statusSections([task("a", "Review"), task("b", "En cours")]);
+    expect(sections.map((s) => s.status)).toEqual(["En cours"]);
+    expect(sections[0].tasks.map((t) => t.id).sort()).toEqual(["a", "b"]);
   });
 
   it("gives every status an icon, and never renders a bare heading", () => {
