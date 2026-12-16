@@ -162,7 +162,7 @@ Reporte son résultat dans le tableau final (espace rendu + ce qui repartira de 
 
 ## Étape 8 — Clôturer la tâche
 
-Lance le skill `/done` (outil Skill). Il résume le travail, met à jour le contexte de la tâche et la passe en **Review**. Ce repo n'a pas de `/deploy`, donc `/done` ne déclenchera rien d'autre — c'est `/land` qui a joué le rôle de mise en intégration.
+Lance le skill `/done` (outil Skill). Il résume le travail et met à jour le contexte de la tâche, qui **reste « En cours »** jusqu'à ce qu'un humain la valide (le statut « Review » n'existe plus depuis décembre 2026 ; seul un humain passe une tâche en « Fait »). Ce repo n'a pas de `/deploy`, donc `/done` ne déclenchera rien d'autre — c'est `/land` qui a joué le rôle de mise en intégration.
 
 ## Étape 9 — Reporting final à l'utilisateur (tableau récapitulatif)
 

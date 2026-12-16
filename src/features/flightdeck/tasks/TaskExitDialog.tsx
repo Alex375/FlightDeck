@@ -130,8 +130,14 @@ export function TaskExitDialog({
   const presets = useMemo(() => postponePresets(now), [now]);
   const [when, setWhen] = useState<string>(() => toLocalInputValue(presets[1].at));
   const whenDate = fromLocalInputValue(when);
+  // A start already passed would bring the task straight back: the CRM moves a task whose
+  // start has come to « En cours » within the minute.
+  const whenPast = whenDate != null && whenDate.getTime() <= Date.now() + 60_000;
   const postpone = (at: Date | null) => {
-    if (!at) return;
+    if (!at || at.getTime() <= Date.now() + 60_000) {
+      setError("Pick a moment in the future — a start that has passed puts the task back « En cours » right away.");
+      return;
+    }
     setError(null);
     reschedule.mutate(
       { taskId: task.id, status: TO_DO, dueDate: toIsoWithOffset(at), title: task.title },
@@ -261,10 +267,17 @@ export function TaskExitDialog({
               <button
                 type="button"
                 className={s.primary}
-                disabled={disabled || !whenDate}
+                disabled={disabled || !whenDate || whenPast}
+                title={whenPast ? "That moment has passed — pick one in the future" : undefined}
                 onClick={() => postpone(whenDate)}
               >
-                {reschedule.isPending ? "Postponing…" : whenDate ? `Postpone to ${formatStart(toIsoWithOffset(whenDate), now)}` : "Postpone"}
+                {reschedule.isPending
+                  ? "Postponing…"
+                  : whenPast
+                    ? "Pick a future time"
+                    : whenDate
+                      ? `Postpone to ${formatStart(toIsoWithOffset(whenDate), now)}`
+                      : "Postpone"}
               </button>
             </div>
           </div>

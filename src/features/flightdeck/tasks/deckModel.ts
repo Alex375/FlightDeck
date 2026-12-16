@@ -63,6 +63,22 @@ function personOf(label: string): string {
   return label.replace(/^MCP de /i, "").trim().toLocaleLowerCase();
 }
 
+/** The CRM's label for a task assigned to nobody (`UNASSIGNED_LABEL`). */
+const UNASSIGNED = "Non assigné";
+
+/**
+ * Whether a name designates the signed-in person. The full name first; then the first name,
+ * because the CRM's legacy labels (« Armand », « MCP de Armand ») carry only that while the
+ * identity is the user's full name.
+ */
+function samePerson(name: string, me: string): boolean {
+  const a = personOf(name);
+  const b = personOf(me);
+  if (a === b) return true;
+  const first = (s: string) => s.split(/\s+/)[0] ?? s;
+  return first(a) === first(b);
+}
+
 /**
  * Whether a task belongs on THIS person's deck.
  *
@@ -73,13 +89,12 @@ function personOf(label: string): string {
  */
 export function isMine(task: TosseTask, me: string | null | undefined, scope: DeckScope): boolean {
   if (scope === "all" || !me?.trim()) return true;
-  const who = personOf(me);
   const names = task.assignees ?? [];
-  if (names.length > 0) return names.some((n) => personOf(n) === who);
+  if (names.length > 0) return names.some((n) => samePerson(n, me));
   const label = task.assignedTo?.trim();
-  if (!label) return true;
+  if (!label || label === UNASSIGNED) return true;
   if (label === "Les deux") return true;
-  return personOf(label) === who;
+  return samePerson(label, me);
 }
 
 /** The epoch-ms a start date names, or null when there is none (or it does not parse). */

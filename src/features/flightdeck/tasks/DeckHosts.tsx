@@ -43,14 +43,20 @@ export function DeckAutoOpenHost() {
     // With no identity, "mine" cannot be told from "everyone's": opening anything now could
     // spawn the partner's tasks. Wait — the deck itself still lists them, with a note.
     if (scope === "mine" && !me) return;
-    const mine = inProgressTasks(deckTasks(briefing), me, scope);
+    const all = deckTasks(briefing);
+    const mine = inProgressTasks(all, me, scope);
     const conversations = useConversationsStore.getState().conversations;
-    const { open, seen } = tasksToOpen(
-      mine.map((d) => d.task.id),
+    // "Seen" covers EVERY task in progress, not just this scope's: switching to
+    // « Everyone's » must not make the partner's running tasks look like arrivals.
+    const { open: arrived, seen } = tasksToOpen(
+      inProgressTasks(all, null, "all").map((d) => d.task.id),
       loadSeenInProgress(),
       (id) => isOpening(id) || conversations.some((c) => c.tosseTaskId === id),
     );
     saveSeenInProgress(seen);
+    const arrivedSet = new Set(arrived);
+    // In the deck's order (most urgent first), so a capped burst opens the right ones.
+    const open = mine.filter((d) => arrivedSet.has(d.task.id)).map((d) => d.task.id);
     if (!autoOpen) return;
     // Only where the folder is KNOWN (a pin, or a single match): guessing would open the
     // agent in the wrong repository. Otherwise the card asks — once, then it is pinned.

@@ -73,6 +73,14 @@ describe("isMine", () => {
     expect(isMine(task("a", "En cours", { assignedTo: "Alexandre" }), "Armand", "mine")).toBe(false);
   });
 
+  it("matches a full-name identity against first-name labels, and reads « Non assigné » as nobody", () => {
+    expect(isMine(task("a", "En cours", { assignees: ["Armand Mounsi"] }), "Armand Mounsi", "mine")).toBe(true);
+    expect(isMine(task("a", "En cours", { assignedTo: "Armand" }), "Armand Mounsi", "mine")).toBe(true);
+    expect(isMine(task("a", "En cours", { assignedTo: "MCP de Armand" }), "Armand Mounsi", "mine")).toBe(true);
+    expect(isMine(task("a", "En cours", { assignedTo: "Alexandre" }), "Armand Mounsi", "mine")).toBe(false);
+    expect(isMine(task("a", "En cours", { assignedTo: "Non assigné" }), "Armand", "mine")).toBe(true);
+  });
+
   it("hides nothing when the scope is everyone's or the identity is unknown", () => {
     const other = task("a", "En cours", { assignees: ["Alexandre"] });
     expect(isMine(other, "Armand", "all")).toBe(true);
