@@ -8843,6 +8843,23 @@ pub async fn reset_remote_secrets(app: tauri::AppHandle) -> Result<crate::appmcp
     Ok(hub.remote_status())
 }
 
+/// Called by the updater once the new version is installed and before it relaunches: give it
+/// the remote-access keychain key, so macOS does not ask for the keychain password at its
+/// first launch (`secret_vault::hand_over`). An error costs that one prompt, nothing else.
+#[tauri::command]
+#[specta::specta]
+pub async fn hand_over_keychain_key(app: tauri::AppHandle) -> Result<(), String> {
+    let Some(key) = app.state::<Store>().vault_data_key() else {
+        return Ok(());
+    };
+    let identifier = app.config().identifier.clone();
+    // The path the relaunch itself starts.
+    let binary = tauri::process::current_binary(&app.env()).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || crate::secret_vault::hand_over(&binary, &identifier, &key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Why `set_remote` refuses to regenerate the legacy pairing.
 pub(crate) const LEGACY_REGENERATE_REFUSED: &str = "The unencrypted pairing can no longer be regenerated — \
      retire it (Settings → Phones) and pair your phones again on the encrypted channel.";

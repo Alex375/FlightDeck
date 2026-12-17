@@ -8,6 +8,7 @@
 import { create } from "zustand";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { commands } from "../ipc/client";
 
 export type UpdaterStatus =
   | "idle" // nothing checked yet
@@ -112,6 +113,18 @@ function inTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/** Give the installed version the remote-access keychain key, so macOS doesn't ask for the
+ *  keychain password at its first launch. Never blocks the restart: without it the update is
+ *  just as good, macOS asks once. */
+async function handOverKeychainKey(): Promise<void> {
+  try {
+    const res = await commands.handOverKeychainKey();
+    if (res.status === "error") console.error("keychain key hand-over failed:", res.error);
+  } catch (e) {
+    console.error("keychain key hand-over failed:", e);
+  }
+}
+
 export const useUpdater = create<UpdaterState>((set, get) => ({
   status: "idle",
   update: null,
@@ -196,6 +209,7 @@ export const useUpdater = create<UpdaterState>((set, get) => ({
       // Verified, installed — restart onto the new version. The plugin has already
       // rejected anything with a bad/absent signature before reaching here.
       discardPending();
+      await handOverKeychainKey();
       await relaunch();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

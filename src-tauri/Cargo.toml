@@ -183,6 +183,8 @@ libc = "0.2"
 # this process creates trusts this app's signature, unlike one `/usr/bin/security` writes.
 # Already in the tree (native-tls, rustls-native-certs), so declaring it adds no crate.
 security-framework = { version = "3", default-features = false }
+# `CFURL`, which its code-signature check takes. Same: already in the tree.
+core-foundation = "0.10"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "objc2-core-foundation",

@@ -3081,6 +3081,19 @@ async resetRemoteSecrets() : Promise<Result<RemoteStatus, string>> {
 }
 },
 /**
+ * Called by the updater once the new version is installed and before it relaunches: give it
+ * the remote-access keychain key, so macOS does not ask for the keychain password at its
+ * first launch (`secret_vault::hand_over`). An error costs that one prompt, nothing else.
+ */
+async handOverKeychainKey() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("hand_over_keychain_key") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Every paired server's last phone-provisioning outcome this app run knows about
  * (C10/C11) — Settings' per-server status row reads this back, joined against
  * its own machine list by `machine_id`. A machine absent from the result has

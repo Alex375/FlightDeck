@@ -98,7 +98,7 @@ use ipc::commands::{
     voice_agent_status, set_voice_agent_key, clear_voice_agent_key, voice_agent_client_secret,
     wake_word_status, set_wake_word_config,
     app_control_tools, folder_tree,
-    remote_status, set_remote, rotate_remote_mac_token, reset_remote_secrets, phone_provisioning_status, phone_revocation_status, retry_phone_provisioning,
+    remote_status, set_remote, rotate_remote_mac_token, reset_remote_secrets, hand_over_keychain_key, phone_provisioning_status, phone_revocation_status, retry_phone_provisioning,
     artifact_host_close, artifact_host_hide, artifact_host_open_claude_url, artifact_host_reload,
     artifact_host_set_bounds,
     artifact_host_show,
@@ -446,6 +446,7 @@ fn ipc_builder() -> Builder<tauri::Wry> {
             set_remote,
             rotate_remote_mac_token,
             reset_remote_secrets,
+            hand_over_keychain_key,
             phone_provisioning_status,
             phone_revocation_status,
             retry_phone_provisioning,
@@ -776,6 +777,12 @@ fn keep_rust_panics_fatal() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Started by the version being replaced, only to receive the remote-access keychain key
+    // (`secret_vault`): take it and leave, before anything of the app starts.
+    if let Some(code) = secret_vault::adopt_if_asked() {
+        std::process::exit(code);
+    }
+
     #[cfg(not(debug_assertions))]
     keep_rust_panics_fatal();
 

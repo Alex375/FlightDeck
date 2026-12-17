@@ -5472,6 +5472,7 @@ name = "tosse-code"
 version = "2.25.0"
 dependencies = [
  "base64 0.22.1",
+ "core-foundation",
  "cpal",
  "flate2",
  "flightdeck-agent-tools",
