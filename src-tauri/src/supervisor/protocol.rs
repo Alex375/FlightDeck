@@ -50,6 +50,12 @@ pub enum CliMessage {
     /// opted in. Verified live against 2.1.286. The binary stays silent whenever the next
     /// step isn't obvious, so most turns produce none.
     PromptSuggestion(PromptSuggestionMsg),
+    /// The conversation was thrown away and goes on empty, under another session id: `/clear`
+    /// (`trigger:"clear"`), a plan approved with the context cleared… Live on 2.1.354.
+    ConversationReset {
+        #[serde(default)]
+        uuid: Option<String>,
+    },
     /// Control channel — typed in subtask 2; kept raw here.
     ControlRequest(Value),
     /// Control channel — typed in subtask 2; kept raw here.
@@ -252,6 +258,7 @@ impl CliMessage {
             CliMessage::StreamEvent(_) => "stream_event",
             CliMessage::RateLimitEvent(_) => "rate_limit_event",
             CliMessage::PromptSuggestion(_) => "prompt_suggestion",
+            CliMessage::ConversationReset { .. } => "conversation_reset",
             CliMessage::ControlRequest(_) => "control_request",
             CliMessage::ControlResponse(_) => "control_response",
             CliMessage::ControlCancelRequest { .. } => "control_cancel_request",
@@ -323,8 +330,9 @@ pub enum SystemMsg {
     },
     /// `system/bridge_state` — Remote Control ("bridge") health, emitted while a
     /// session is bridged to claude.ai/code. The core consumes it to DOWNGRADE an
-    /// active bridge: `state:"disconnected"` (the remote surface went away) or
-    /// `state:"error"` (with a `detail`). It never drives "connected" (that comes
+    /// active bridge: `state:"disconnected"` (the remote surface went away), or a bridge that
+    /// broke — `failed` / `policy_disabled` (`error` on an older CLI), with a `detail`. It
+    /// never drives "connected" (that comes
     /// from the `remote_control` control response) — so it is intercepted here, not
     /// rendered as a normal message. Both fields are optional for forward-compat.
     BridgeState {
@@ -352,10 +360,11 @@ pub enum SystemMsg {
     /// ones the spec documents. (`compact_boundary`, listed among them, IS rendered.)
     ///
     /// ⚠️ `api_error` is the most frequent by far (199 occurrences across this machine's
-    /// transcripts). VERIFIED against the 2.1.220 binary: it is `yield`ed into the live
-    /// message stream (alongside `stream_event`), not disk-only, and carries
-    /// `{level:"error", error, retryInMs, retryAttempt, maxRetries, source}` where
-    /// `source` is `connection_retry` | `request_retry`.
+    /// transcripts). On the 2.1.220 binary it was `yield`ed into the live message stream too,
+    /// carrying `{level:"error", error, retryInMs, retryAttempt, maxRetries, source}` where
+    /// `source` is `connection_retry` | `request_retry`. A current CLI sends
+    /// [`Self::ApiRetry`] live instead (captured on 2.1.354 with the network cut) and keeps
+    /// this shape for the transcript; both are read, for the servers that run an older one.
     ///
     /// It produces NO thread notice on purpose: each one announces a retry the CLI
     /// performs by itself, the turn continues, and a genuinely failed turn already
@@ -374,6 +383,26 @@ pub enum SystemMsg {
         retry_attempt: Option<u32>,
         #[serde(default, rename = "maxRetries")]
         max_retries: Option<u32>,
+    },
+    /// The live twin of [`Self::ApiError`] on a current CLI: the turn's API call failed and
+    /// Claude Code waits before trying again. `error` is a category (`overloaded`,
+    /// `rate_limit`, `server_error`, `unknown` for a connection that never got through…),
+    /// `error_status` the HTTP status when there was an answer. `usage_limit` is there only
+    /// while it waits for the account's usage limit to reset — up to hours.
+    #[serde(rename = "api_retry")]
+    ApiRetry {
+        #[serde(default)]
+        attempt: Option<u32>,
+        #[serde(default)]
+        max_retries: Option<u32>,
+        #[serde(default)]
+        error_status: Option<u32>,
+        #[serde(default)]
+        error: Option<String>,
+        /// `{rate_limit_type?, resets_at}` (unix seconds), kept raw: a shape we do not expect
+        /// must not lose the line.
+        #[serde(default)]
+        usage_limit: Value,
     },
     #[serde(rename = "local_command")]
     LocalCommand,
@@ -394,8 +423,34 @@ pub enum SystemMsg {
     },
     #[serde(rename = "turn_duration")]
     TurnDuration,
+    /// A sentence the CLI addresses to the user. `level`: `info` shows only in its transcript
+    /// viewer, `notice` / `suggestion` / `warning` in the conversation itself (the Agent SDK's
+    /// own wording); `tool_use_id` marks the progress of one tool call. Rendered through
+    /// `assembler::cli_notice` — e.g. (live, 2.1.354) "Claude can't use thinking from another
+    /// organization…" on a resume under another account.
     #[serde(rename = "informational")]
-    Informational,
+    Informational {
+        #[serde(default)]
+        content: Option<String>,
+        #[serde(default)]
+        level: Option<String>,
+        #[serde(default)]
+        tool_use_id: Option<String>,
+        #[serde(default)]
+        uuid: Option<String>,
+    },
+    /// The CLI's transient notification queue (`{key, text, priority}`). Only what it says of
+    /// Code Mode is read: the ONE place it tells a session asked to run in Code Mode does not
+    /// (`key:"code-mode-opt-in"`, live on 2.1.354).
+    #[serde(rename = "notification")]
+    Notification {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        uuid: Option<String>,
+    },
     #[serde(rename = "thinking_tokens")]
     ThinkingTokens,
     /// The model refused a message and the CLI re-ran it on another one. `retracted_message_uuids`
@@ -1107,6 +1162,25 @@ mod tests {
         let cancel: CliMessage =
             serde_json::from_str(r#"{"type":"control_cancel_request","request_id":"abc"}"#).unwrap();
         assert!(matches!(cancel, CliMessage::ControlCancelRequest { .. }));
+    }
+
+    /// Lines captured live on 2.1.354: a warning meant for the user, and the notification that
+    /// says a session is not in the Code Mode it was asked to run in.
+    #[test]
+    fn informational_and_notification_lines_carry_their_text() {
+        let info: CliMessage = serde_json::from_str(
+            r#"{"type":"system","subtype":"informational","content":"This session was in Code Mode (experimental), which is off here.","level":"warning","uuid":"e6d974fe-0cae-4009-864f-4dc807dfd9bc","session_id":"s","written_at":"2026-12-21T21:03:38.261Z"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            info,
+            CliMessage::System(SystemMsg::Informational { level: Some(l), content: Some(_), tool_use_id: None, .. }) if l == "warning"
+        ));
+        let note: CliMessage = serde_json::from_str(
+            r#"{"type":"system","subtype":"notification","key":"code-mode-opt-in","text":"Code Mode (experimental) isn't available","code_mode_refusal":"entrypoint","priority":"high","color":"warning","uuid":"8c97492d-a6ce-487d-98df-9ce82895d04d","session_id":"s"}"#,
+        )
+        .unwrap();
+        assert!(matches!(note, CliMessage::System(SystemMsg::Notification { key: Some(k), .. }) if k == "code-mode-opt-in"));
     }
 
     /// The line captured live (claude 2.1.293) after a URL elicitation the user accepted:

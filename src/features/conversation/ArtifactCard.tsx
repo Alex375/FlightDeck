@@ -18,11 +18,10 @@ import { resultText } from "../../agent/subagentMeta";
 import { useToolResult } from "../../store/conversationStore";
 import { Dot, Ico } from "../../ui/kit";
 import { useDisplay } from "../../store/display";
-import { artifactHeadline, publishInfo, useArtifacts } from "./artifacts";
+import { artifactHeadline, pageName, publishInfo, useArtifacts } from "./artifacts";
 import { ArtifactFace, artifactFace } from "./artifactIcon";
 import { openArtifactView, routeArtifactOpen, useFilesOffMac } from "./artifactOpen";
 import { useHostInert } from "./FileMention";
-import { basename } from "./toolMeta";
 
 export function ArtifactCard({
   session,
@@ -39,7 +38,7 @@ export function ArtifactCard({
   const inert = useHostInert();
   // NO backend guard on purpose. `Artifact` is a Claude-only tool today, but the card is
   // backend-agnostic and DEGRADES instead of vanishing: the segment is only ever produced for a
-  // tool literally named `Artifact` that publishes (see isArtifactPublish), and with no
+  // call that publishes one (see artifactPublishCall), and with no
   // parseable URL the card simply renders non-clickable ("Unavailable") — never a dead link.
   // An earlier `if (isCodex) return null` made the whole tool call DISAPPEAR from the thread,
   // which is a silent drop: the user would see the model act with no trace of what it did.
@@ -51,11 +50,12 @@ export function ArtifactCard({
   const typed = info.typed || !!artifact?.typed;
   // `icon` (a word) is the wire today, `favicon` (an emoji) what older transcripts carry — see
   // artifactIcon.ts. This publish's own choice wins; the artifact's is the last-known-good.
-  const favicon = artifactFace(field(input, "icon"), field(input, "favicon")) ?? artifact?.favicon ?? null;
+  const favicon =
+    artifactFace(field(input, "icon") ?? info.icon, field(input, "favicon")) ?? artifact?.favicon ?? null;
   const label = field(input, "label")?.trim() || null;
   const description = field(input, "description")?.trim() || null;
   const filePath = field(input, "file_path") ?? "";
-  const base = basename(filePath).replace(/\.[^./]+$/, "");
+  const base = pageName(filePath);
 
   // A failed/refused publish comes back is_error:true (with a human reason) and no URL. Surface
   // it explicitly — NEVER let it read as the benign "reworded-ack" degrade (zero-silent-error).
@@ -72,7 +72,7 @@ export function ArtifactCard({
   // so borrowing it first retitled an earlier version's card with a later one's label — and
   // changed it retroactively as the user watched. A typed fill carries no name of its own, which
   // is exactly when inheriting the artifact's (set at creation) is right.
-  const ownTitle = field(input, "title")?.trim() || label;
+  const ownTitle = field(input, "title")?.trim() || info.title || label;
   const headline = artifactHeadline(ownTitle || artifact?.title || (typed ? "" : base) || "Artifact", description);
   const kind = typed && artifact?.typeName ? `${artifact.typeName} artifact` : "Artifact";
   const pending = !result;
@@ -88,6 +88,8 @@ export function ArtifactCard({
     url,
     filePath: filePath || null,
     typed,
+    // A page published with siblings loads them relatively, which the local preview can't serve.
+    multiFile: info.multiFile || !!artifact?.multiFile,
     inert,
     hostedInApp,
     filesOffMac,

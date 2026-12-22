@@ -88,7 +88,7 @@ export const RIGHT_CHIPS: readonly ChipDescriptor[] = [
   { id: "extensions", side: "right", label: "Extensions", icon: "layers", backend: "both" },
   { id: "cleanOutput", side: "right", label: "Clean output", icon: "list", backend: "both" },
   { id: "remoteControl", side: "right", label: "Remote control", icon: "globe", backend: "both",
-    condition: "In a Code Mode conversation it shows the Code Mode mark instead (Code Mode has no remote control)" },
+    condition: "In a Code Mode conversation the Code Mode mark sits beside it" },
   { id: "goal", side: "right", label: "Goal", icon: "target", backend: "claude",
     condition:
       "Only while a /goal is active, and only while the conversation side panel is off (it shows the goal instead)" },

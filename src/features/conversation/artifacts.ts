@@ -10,6 +10,14 @@
 // Two kinds of artifact come out of it:
 //  - a PAGE artifact: a self-contained HTML/Markdown file Claude wrote locally and published.
 //    Its local temp file can be previewed in-app as is.
+//
+// ⚠️ TWO WIRES. The built-in `Artifact` tool, and — since claude ~2.1.350, which swaps one for the
+// other in the middle of a session — the CLI's own `claude-artifacts` MCP server, one tool per
+// action (`mcp__claude-artifacts__publish_files`…) answering in JSON. Reading only the first made
+// every page published through the second an anonymous "MCP step": no card, no chip, no panel. The
+// second is translated into the first's shape at the door ({@link artifactPublishCall}), so
+// nothing past it has to know.
+//
 //  - a TYPED artifact (Claude Design canvases today, and any other Artifact type): its page
 //    belongs to the TYPE, hosted on claude.ai, and the artifact itself only carries DATA files
 //    (`canvas.json`, `.dc.html` components…). Rendering one of those local files as a page is
@@ -23,6 +31,7 @@ import type { SessionEntry } from "../../store/types";
 import { useConversationStore } from "../../store/conversationStore";
 import { field } from "../../agent/ask";
 import { resultText } from "../../agent/subagentMeta";
+import { parseMcpToolName } from "../../agent/toolNames";
 import { artifactFace } from "./artifactIcon";
 import { basename } from "./toolMeta";
 
@@ -106,6 +115,108 @@ export function isArtifactPublish(input: JsonValue): boolean {
   return !!inputArtifactUrl(input, "url") && hasFiles(input);
 }
 
+/** The CLI's own MCP server for artifacts, as it is named on the wire. */
+const ARTIFACTS_SERVER = "claude-artifacts";
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/**
+ * The hosted URL of the artifact a `slug` names. The server's tools target an artifact by its
+ * UUID, while links carry the same 128 bits in base58 on 22 characters (checked on 8 real
+ * slug ↔ URL pairs). Computing it gives an update its identity before its result lands — and
+ * keeps the URL the ONE identity, whichever tool published. A slug may also BE a link.
+ */
+export function artifactUrlFromSlug(slug: string | null | undefined): string | null {
+  const s = slug?.trim() ?? "";
+  if (!s) return null;
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)) return canonicalArtifactUrl(s);
+  let n = BigInt(`0x${s.replace(/-/g, "")}`);
+  let id = "";
+  for (; n > 0n; n /= 58n) id = BASE58[Number(n % 58n)] + id;
+  return `https://claude.ai/artifact/${id.padStart(22, "1")}`;
+}
+
+/** One publish, whichever tool made it, in the shape of the built-in `Artifact` tool's input. */
+export interface PublishCall {
+  input: JsonValue;
+  /** True when it came through the `claude-artifacts` server, where a publish that names no
+   *  artifact always MINTS one: the file it sent says nothing about which artifact it is. */
+  viaServer: boolean;
+}
+
+/**
+ * The publish `name(input)` makes, or null for any other call (a read, a list, an upload…). The
+ * SINGLE source of truth for the inline card (`groupBlocks`) and the lists (`selectArtifacts`),
+ * so they never disagree.
+ */
+export function artifactPublishCall(name: string, input: JsonValue): PublishCall | null {
+  if (name === "Artifact") return isArtifactPublish(input) ? { input, viaServer: false } : null;
+  const mcp = parseMcpToolName(name);
+  if (mcp?.server !== ARTIFACTS_SERVER) return null;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const str = (key: string) => field(input, key) ?? null;
+  const out: Record<string, JsonValue> = {};
+  for (const key of ["title", "label", "icon", "favicon"]) {
+    const v = str(key);
+    if (v) out[key] = v;
+  }
+  if (mcp.tool === "create_from_type") {
+    const type = artifactUrlFromSlug(str("slug"));
+    if (type) out.type_url = type;
+    return { input: out, viaServer: true };
+  }
+  if (!["publish_files", "publish_version", "edit_version"].includes(mcp.tool)) return null;
+  const url = artifactUrlFromSlug(str("slug"));
+  if (url) out.url = url;
+  if (mcp.tool === "publish_files") {
+    const files = (input as Record<string, JsonValue>).files;
+    const siblings: string[] = [];
+    for (const f of Array.isArray(files) ? files : []) {
+      const as = field(f, "as");
+      // The page itself; everything else it was sent with is a sibling the page loads.
+      if (as === "index.html" && field(f, "path")) out.file_path = field(f, "path")!;
+      else if (as) siblings.push(as);
+    }
+    if (siblings.length > 0) out.files = siblings;
+  }
+  return { input: out, viaServer: true };
+}
+
+/** What the `claude-artifacts` server's JSON answer to a publish says, or null for the built-in
+ *  tool's prose. `title` and `icon` are the ARTIFACT's, so an update that names neither still
+ *  reads as what it updates. */
+interface ServerAck {
+  url: string | null;
+  title: string | null;
+  icon: string | null;
+  version: number | null;
+  files: number | null;
+}
+
+function serverAck(content: JsonValue | undefined): ServerAck | null {
+  const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.map((b) => field(b, "text")) : [];
+  // The JSON is the first block; a note to Claude can follow it in a second one.
+  const json = texts.find((t) => t?.trimStart().startsWith("{"));
+  if (!json) return null;
+  let v: JsonValue;
+  try {
+    v = JSON.parse(json) as JsonValue;
+  } catch {
+    return null; // not that answer: the prose readers below still get their try
+  }
+  const num = (key: string) => {
+    const n = (v as Record<string, JsonValue>)[key];
+    return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : null;
+  };
+  return {
+    url: canonicalArtifactUrl(field(v, "url")),
+    title: field(v, "title")?.trim() || null,
+    icon: field(v, "icon")?.trim() || null,
+    version: num("seq"),
+    files: num("own_file_count"),
+  };
+}
+
 /** Every canonical artifact URL in `text`, in order of appearance, de-duplicated. A local `/g`
  *  regex per call — a shared one would carry `lastIndex` between calls. */
 function allArtifactUrls(text: string): string[] {
@@ -144,6 +255,8 @@ export function artifactTypeUrlFromResult(content: JsonValue | undefined): strin
  *  ("Created a new Artifact at <own> … from the Artifact type <type>"). The type's page is not
  *  this artifact, so it is skipped wherever it appears — never "whichever comes first". */
 export function artifactUrlFromResult(content: JsonValue | undefined): string | null {
+  const ack = serverAck(content)?.url;
+  if (ack) return ack;
   const text = resultText(content);
   if (!text) return null;
   const typeUrl = text.match(TYPE_URL_IN_RESULT_RE)?.[1] ?? null;
@@ -155,6 +268,8 @@ export function artifactUrlFromResult(content: JsonValue | undefined): string | 
  *  flight. Anchored on the parenthesised form alone, never on the prose around it (which drifts):
  *  a missing number degrades to counting positions in the list, never to a WRONG number. */
 export function artifactVersionFromResult(content: JsonValue | undefined): number | null {
+  const seq = serverAck(content)?.version;
+  if (seq) return seq;
   const m = resultText(content).match(/\(Version (\d+)\)/);
   if (!m) return null;
   const n = Number(m[1]);
@@ -178,14 +293,28 @@ export interface PublishInfo {
    *  signal is enough — the create's `type_url`, the result naming a type, or a published file
    *  that is data rather than a page — so a reworded result alone never flips it back. */
   typed: boolean;
+  /** The artifact's own title and icon, when the result states them (the `claude-artifacts`
+   *  server's JSON does) — for a publish that names neither. */
+  title: string | null;
+  icon: string | null;
 }
 
 export function publishInfo(input: JsonValue, resultContent: JsonValue | undefined): PublishInfo {
+  const ack = serverAck(resultContent);
   const typeUrl = inputArtifactUrl(input, "type_url") ?? artifactTypeUrlFromResult(resultContent);
   const url = inputArtifactUrl(input, "url") ?? artifactUrlFromResult(resultContent);
   const filePath = field(input, "file_path") ?? null;
   const typed = !!typeUrl || (!!filePath && !isPageFile(filePath));
-  return { url, typeUrl, typed, multiFile: hasFiles(input) };
+  return {
+    url,
+    typeUrl,
+    typed,
+    // The server also counts the files the artifact holds: an update that resends the page alone
+    // keeps the ones it was published with.
+    multiFile: hasFiles(input) || (ack?.files ?? 1) > 1,
+    title: ack?.title ?? null,
+    icon: ack?.icon ?? null,
+  };
 }
 
 /** One publish of an artifact (one `Artifact` tool_use) — a version. */
@@ -279,8 +408,13 @@ function artifactTitle(
   // surface that shows ONE line.
   if (opts.typed) return opts.typeName?.trim() || "Artifact";
   const base = filePath ? basename(filePath) : "";
-  const stem = base ? stripExt(base) : "";
-  return stem || "Artifact";
+  return pageName(base) || "Artifact";
+}
+
+/** The name a page's file gives it — nothing for `index.html`, which names every page. */
+export function pageName(filePath: string): string {
+  const stem = stripExt(basename(filePath));
+  return stem === "index" ? "" : stem;
 }
 
 /** The ONE line to show where only one fits (the inline card): the artifact's own words first —
@@ -297,11 +431,21 @@ const TYPE_LISTING_RE = new RegExp(
   "gm",
 );
 
+const TYPE_JSON_RE = new RegExp(
+  String.raw`"tier"\s*:\s*"[^"]*"\s*,\s*"title"\s*:\s*"([^"\\]+)"\s*,\s*"url"\s*:\s*"(${ARTIFACT_URL_RE.source})"`,
+  "g",
+);
+
 /** Pure: every `type_url → name` a result's text lists. */
 export function typeNamesFromResult(content: JsonValue | undefined): Map<string, string> {
   const out = new Map<string, string>();
   const text = resultText(content);
-  if (!text || !text.includes("type_url")) return out;
+  if (!text) return out;
+  // The `claude-artifacts` server lists them as JSON objects (`list_types`, `guide`).
+  if (text.includes('"tier"')) {
+    for (const m of text.matchAll(TYPE_JSON_RE)) if (!out.has(m[2])) out.set(m[2], m[1]);
+  }
+  if (!text.includes("type_url")) return out;
   for (const m of text.matchAll(TYPE_LISTING_RE)) {
     const name = m[1].trim();
     if (name && !out.has(m[2])) out.set(m[2], name);
@@ -344,26 +488,29 @@ export function selectArtifacts(entry: SessionEntry | undefined): Artifact[] {
     const turn = entry.turns[t.id];
     if (!turn || turn.role !== "assistant" || turn.parentToolUseId !== null) continue;
     for (const b of turn.blocks) {
-      if (b.type !== "tool_use" || b.name !== "Artifact") continue;
+      if (b.type !== "tool_use") continue;
+      if (b.name !== "Artifact" && parseMcpToolName(b.name)?.server !== ARTIFACTS_SERVER) continue;
       const result = entry.toolResults[b.id];
       // Type names come from ANY Artifact result (a quickstart / type listing is not a publish).
       for (const [u, n] of typeNamesFromResult(result?.content)) if (!typeNames.has(u)) typeNames.set(u, n);
-      if (!isArtifactPublish(b.input)) continue;
-      const filePath = field(b.input, "file_path") ?? null;
-      const label = field(b.input, "label") ?? null;
-      const title = field(b.input, "title")?.trim() || null;
-      const description = field(b.input, "description") ?? null;
+      const call = artifactPublishCall(b.name, b.input);
+      if (!call) continue;
+      const { input, viaServer } = call;
+      const filePath = field(input, "file_path") ?? null;
+      const label = field(input, "label") ?? null;
+      const info = publishInfo(input, result?.content);
+      const title = field(input, "title")?.trim() || info.title;
+      const description = field(input, "description") ?? null;
       // BOTH icon fields: `icon` (a word) is what the CLI sends now, `favicon` (an emoji) what
       // every transcript already on disk carries. Reading only the old one is what emptied the tile.
-      const favicon = artifactFace(field(b.input, "icon"), field(b.input, "favicon"));
-      const info = publishInfo(b.input, result?.content);
+      const favicon = artifactFace(field(input, "icon") ?? info.icon, field(input, "favicon"));
       const isError = !!result?.isError;
       // A failed publish's URL is NOT this artifact's identity: the tool refuses, for instance, a
       // publish to an artifact this conversation never read, and its input url would otherwise
       // mint an "openable" artifact the conversation never published.
       const url = isError ? null : info.url;
       const urlKey = url ? `u:${url}` : null;
-      const fileKey = filePath ? `f:${filePath}` : null;
+      const fileKey = filePath && !viaServer ? `f:${filePath}` : null;
       // ⚠️ IDENTITY IS THE URL, and the file path only a provisional stand-in for it. A URL
       // names one hosted artifact; a file path is just where the bytes came from, and Claude
       // reuses one (a type dictates `project/canvas.json`) across DIFFERENT artifacts. Letting
@@ -417,6 +564,9 @@ export function selectArtifacts(entry: SessionEntry | undefined): Artifact[] {
       // A DIFFERENT one means a different artifact, so it must not overwrite this one's.
       if (url && !art.url) art.url = url;
       if (filePath) art.latestFilePath = filePath;
+      // The server edits the hosted page in place, or takes it whole in the call: the file an
+      // earlier publish sent is no longer the page. (The built-in tool always goes through it.)
+      else if (viaServer && !isError) art.latestFilePath = null;
       if (info.typed) art.typed = true;
       if (info.multiFile) art.multiFile = true;
       if (info.typeUrl) art.typeUrl = info.typeUrl;

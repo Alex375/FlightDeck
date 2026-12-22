@@ -6942,7 +6942,25 @@ max: number | null;
 /**
  * Short human reason ("Connection error."), when one is available.
  */
-reason: string | null }
+reason: string | null; 
+/**
+ * What went wrong, as the CLI classes it (`overloaded`, `rate_limit`, `server_error`,
+ * `unknown`…). `None` from an older CLI.
+ */
+error?: string | null; 
+/**
+ * The HTTP status the API answered with; `None` when nothing answered at all.
+ */
+status?: number | null; 
+/**
+ * Set when the wait is for the account's usage limit to reset: when that is (unix
+ * seconds).
+ */
+limit_resets_at?: number | null; 
+/**
+ * Which limit (`five_hour`, `seven_day`…), when the API named it.
+ */
+limit?: string | null }
 /**
  * One `revoke_phone_on_machine` outcome, as Settings reads it back
  * (`ipc::commands::phone_revocation_status`) — the revoke-side counterpart of
@@ -7639,9 +7657,10 @@ bypass_available?: boolean | null;
 /**
  * Whether this process runs in Code Mode (the CLI's experimental mode where the model
  * writes JavaScript that calls its tools; see `transport::SpawnConfig::code_mode`). Set
- * at spawn, never changed by the wire: the CLI says nothing about it on stdout (no
- * `REPL` in `system/init.tools`, the script's inner calls stream as plain tool calls
- * with `toolu_cc_` ids). Lets the UI say so, and refuse Remote Control (the CLI does).
+ * at spawn, and taken back when the CLI says it runs the ordinary tools instead (a
+ * `code-mode-opt-in` notification). Nothing on stdout confirms it (no `REPL` in
+ * `system/init.tools`, the script's inner calls stream as plain tool calls with
+ * `toolu_cc_` ids). Lets the UI say so.
  */
 code_mode?: boolean; 
 /**
@@ -8057,9 +8076,9 @@ autoBackgroundTasks?: boolean;
 /**
  * Start a NEW conversation in Code Mode (Settings → Claude Code → Behavior, experimental).
  * Only a local Claude spawn without `resume` reads it: a resumed session keeps whatever
- * mode it was started in (its transcript says — see `history::transcript_started_in_code_mode`),
- * since the CLI resumes a Code Mode session only in Code Mode, and ignores the switch for
- * one that was not.
+ * mode its transcript says (see `history::transcript_runs_in_code_mode`): resumed without
+ * it, a Code Mode session leaves it for good, and the CLI ignores the switch for one that
+ * was not in it.
  */
 codeMode?: boolean; 
 /**

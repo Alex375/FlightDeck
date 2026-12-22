@@ -1148,6 +1148,12 @@ impl Assembler {
                     out.push(SessionEvent::PromptSuggestion { suggestion: suggestion.to_string() });
                 }
             }
+            // Claude no longer has what is above, though the thread keeps showing it: say so
+            // where it happened (a reload starts at that point, on the new session).
+            CliMessage::ConversationReset { uuid } => {
+                const CLEARED: &str = "Conversation cleared — Claude no longer sees the messages above";
+                out.extend(cli_notice(Some(CLEARED), Some("notice"), uuid.as_deref()).map(SessionEvent::Item));
+            }
             // A top-level `"type"` we do not model — almost always CLI protocol drift
             // after a binary upgrade. Nothing to render (we don't know its shape), but
             // log it so the drift is diagnosable instead of vanishing without a trace.
@@ -1297,7 +1303,7 @@ impl Assembler {
             SystemMsg::BridgeState { state, detail } => {
                 let status = match state.as_deref() {
                     Some("disconnected") => "disconnected",
-                    Some("error") => "error",
+                    Some("failed" | "policy_disabled" | "error") => "error",
                     _ => return,
                 };
                 out.push(SessionEvent::RemoteControl(RemoteControlState {
@@ -1335,6 +1341,27 @@ impl Assembler {
                         .and_then(Value::as_str)
                         .map(|m| m.trim().to_string())
                         .filter(|m| !m.is_empty()),
+                    ..RetryState::default()
+                });
+                out.push(self.state_event());
+            }
+            SystemMsg::ApiRetry { attempt, max_retries, error_status, error, usage_limit } => {
+                self.state.retry = Some(RetryState {
+                    attempt: *attempt,
+                    max: *max_retries,
+                    reason: None,
+                    error: kept(error.as_ref(), MAX_TOKEN_BYTES, "retry reason", &mut self.oversized),
+                    status: *error_status,
+                    limit_resets_at: usage_limit
+                        .get("resets_at")
+                        .and_then(Value::as_f64)
+                        .filter(|s| *s > 0.0)
+                        .map(|s| s as u32),
+                    limit: usage_limit
+                        .get("rate_limit_type")
+                        .and_then(Value::as_str)
+                        .filter(|l| l.len() <= MAX_TOKEN_BYTES)
+                        .map(str::to_string),
                 });
                 out.push(self.state_event());
             }
@@ -1383,10 +1410,25 @@ impl Assembler {
                     uuid.as_deref(),
                 )));
             }
+            SystemMsg::Informational { content, level, tool_use_id, uuid } => {
+                if tool_use_id.is_none() {
+                    out.extend(
+                        cli_notice(content.as_deref(), level.as_deref(), uuid.as_deref()).map(SessionEvent::Item),
+                    );
+                }
+            }
+            // Asked to run in Code Mode, and not doing so (the CLI refused it, or this session
+            // left it for good): the state follows the CLI, and its sentence says why.
+            SystemMsg::Notification { key, text, uuid } => {
+                if self.state.code_mode && key.as_deref() == Some(CODE_MODE_REFUSED_KEY) {
+                    self.state.code_mode = false;
+                    out.push(self.state_event());
+                    out.extend(cli_notice(text.as_deref(), Some("warning"), uuid.as_deref()).map(SessionEvent::Item));
+                }
+            }
             SystemMsg::LocalCommand
             | SystemMsg::StopHookSummary
             | SystemMsg::TurnDuration
-            | SystemMsg::Informational
             | SystemMsg::ThinkingTokens
             | SystemMsg::ModelRefusalNoFallback
             | SystemMsg::ElicitationComplete => {}
@@ -3439,10 +3481,10 @@ fn stop_cause(reason: Option<&str>, summary: Option<&str>) -> Option<BackgroundS
 ///
 /// A family alias names the NEWEST model of its family, so it must read exactly like the
 /// resolved id it stands for: the change notice compares labels, and a seed of `opus`
-/// read back as `claude-opus-5-5[1m]` is a confirmation, not a model switch.
+/// read back as `claude-opus-5-6[1m]` is a confirmation, not a model switch.
 /// ⚠️ Keep the alias arms in step with the `modelId` of the front's alias rows — the CLI
-/// moves an alias on each release (`opus` went Opus 5 → Opus 5.5 in 2.1.280, `sonnet`
-/// Sonnet 5 → Sonnet 5.5 in 2.1.284, `haiku` Haiku 4.5 → Haiku 5.5 in 2.1.293, `fable`
+/// moves an alias on each release (`opus` went Opus 5.5 → Opus 5.6 and `sonnet`
+/// Sonnet 5.5 → Sonnet 5.6 in 2.1.354, `haiku` Haiku 4.5 → Haiku 5.5 in 2.1.293, `fable`
 /// Fable 5.1 → Fable 5.2 in 2.1.321).
 ///
 /// Every other id is read off its own name (`claude-<family>-<major>[-<minor>]`, or the
@@ -3451,8 +3493,8 @@ fn stop_cause(reason: Option<&str>, summary: Option<&str>) -> Option<BackgroundS
 fn model_label(id: &str) -> String {
     let s = id.to_lowercase();
     match s.as_str() {
-        "opus" => return "Opus 5.5".to_string(),
-        "sonnet" => return "Sonnet 5.5".to_string(),
+        "opus" => return "Opus 5.6".to_string(),
+        "sonnet" => return "Sonnet 5.6".to_string(),
         "haiku" => return "Haiku 5.5".to_string(),
         "fable" => return "Fable 5.2".to_string(),
         _ => {}
@@ -3482,6 +3524,23 @@ pub(super) fn refusal_fallback_notice(
         detail["source_id"] = Value::String(uuid.to_string());
     }
     ConversationItem::Notice { subtype: "model_refusal_fallback".to_string(), detail }
+}
+
+/// The `notification` key under which the CLI says that a session asked to run in Code Mode
+/// uses the ordinary tools (live on 2.1.354, for a refusal and for a session that left it).
+const CODE_MODE_REFUSED_KEY: &str = "code-mode-opt-in";
+
+/// A sentence the CLI addresses to the user (`system/informational`), from the live line or its
+/// transcript twin. `None` for what its own conversation view keeps out: `info` lines, and one
+/// with no level or no text. `source_id` lets a replay re-delivering the line keep one notice.
+pub(super) fn cli_notice(content: Option<&str>, level: Option<&str>, uuid: Option<&str>) -> Option<ConversationItem> {
+    let message = content.map(str::trim).filter(|c| !c.is_empty())?;
+    let level = level.filter(|l| matches!(*l, "notice" | "suggestion" | "warning"))?;
+    let mut detail = serde_json::json!({ "message": message, "level": level });
+    if let Some(uuid) = uuid.filter(|u| !u.is_empty()) {
+        detail["source_id"] = Value::String(uuid.to_string());
+    }
+    Some(ConversationItem::Notice { subtype: "cli_notice".to_string(), detail })
 }
 
 /// `claude-opus-4-8[1m]` → "Opus 4.8", `claude-3-5-sonnet-20241022` → "Sonnet 3.5",
@@ -5997,9 +6056,9 @@ mod tests {
         let mut asm = seeded();
         // The initial get_settings confirms the seed → state only, no notice. The
         // resolved id has to be the one the `opus` alias actually names — the LATEST
-        // Opus, i.e. Opus 5.5 (Opus 5 and 4.8 are their own catalogue rows, so reading
+        // Opus, i.e. Opus 5.6 (Opus 5.5 and 4.8 are their own catalogue rows, so reading
         // one back against an `opus` seed is a genuine model change, not a confirmation).
-        let evs = asm.apply_settings(Some("claude-opus-5-5[1m]".into()), Some("xhigh".into()), Some(false), Some(true));
+        let evs = asm.apply_settings(Some("claude-opus-5-6[1m]".into()), Some("xhigh".into()), Some(false), Some(true));
         assert!(first_notice(evs).is_none(), "confirming the seed must stay silent");
         // Now a genuine change xhigh → high.
         let (subtype, detail) = first_notice(asm.apply_settings(None, Some("high".into()), Some(false), Some(true)))
@@ -6126,7 +6185,7 @@ mod tests {
         .unwrap();
         let (_, detail) = first_notice(asm.ingest(&init)).expect("a model change notice");
         assert_eq!(detail["control"], serde_json::json!("Model"));
-        assert_eq!(detail["from"], serde_json::json!("Opus 5.5"));
+        assert_eq!(detail["from"], serde_json::json!("Opus 5.6"));
         assert_eq!(detail["to"], serde_json::json!("Sonnet 5"));
     }
 
@@ -6305,14 +6364,14 @@ mod tests {
         }))
         .unwrap();
         let (_, detail) = first_notice(asm.ingest(&init)).expect("a model change notice");
-        assert_eq!(detail["from"], serde_json::json!("Opus 5.5"));
+        assert_eq!(detail["from"], serde_json::json!("Opus 5.6"));
         assert_eq!(detail["to"], serde_json::json!("Opus 4.8"));
     }
 
-    /// Opus 5 became a pinned row when the `opus` alias moved on to Opus 5.5 — and its
-    /// id is a PREFIX of the new one, so neither may be read as the other.
+    /// Opus 5 became a pinned row when the `opus` alias moved on — and its id is a PREFIX of
+    /// the point releases', so neither may be read as the other.
     #[test]
-    fn opus_5_and_opus_5_5_are_told_apart() {
+    fn opus_5_and_its_point_releases_are_told_apart() {
         let mut asm = seeded();
         let init: CliMessage = serde_json::from_value(serde_json::json!({
             "type": "system", "subtype": "init",
@@ -6322,7 +6381,7 @@ mod tests {
         }))
         .unwrap();
         let (_, detail) = first_notice(asm.ingest(&init)).expect("a model change notice");
-        assert_eq!(detail["from"], serde_json::json!("Opus 5.5"));
+        assert_eq!(detail["from"], serde_json::json!("Opus 5.6"));
         assert_eq!(detail["to"], serde_json::json!("Opus 5"));
     }
 
@@ -6332,20 +6391,22 @@ mod tests {
     #[test]
     fn model_labels_match_the_catalogue() {
         for (alias, resolved) in [
-            ("opus", "claude-opus-5-5[1m]"),
-            ("sonnet", "claude-sonnet-5-5"),
+            ("opus", "claude-opus-5-6[1m]"),
+            ("sonnet", "claude-sonnet-5-6"),
             ("haiku", "claude-haiku-5-5"),
             ("fable", "claude-fable-5-2"),
         ] {
             assert_eq!(model_label(alias), model_label(resolved), "{alias} vs {resolved}");
         }
         for (id, label) in [
+            ("claude-opus-5-6", "Opus 5.6"),
             ("claude-opus-5-5", "Opus 5.5"),
             ("claude-opus-5", "Opus 5"),
             ("claude-opus-4-8[1m]", "Opus 4.8"),
             ("claude-opus-4-0", "Opus 4"),
             ("claude-opus-4-20250514", "Opus 4"),
             ("claude-opus-4-1@20250805", "Opus 4.1"),
+            ("claude-sonnet-5-6", "Sonnet 5.6"),
             ("claude-sonnet-5-5", "Sonnet 5.5"),
             ("claude-sonnet-5", "Sonnet 5"),
             ("us.anthropic.claude-opus-4-6-v1", "Opus 4.6"),
@@ -6418,6 +6479,70 @@ mod tests {
         assert_eq!(detail["message"], serde_json::json!("Fable 5.2's safeguards flagged this message. Switched to Opus 5.5."));
         assert_eq!(detail["to"], serde_json::json!("Opus 5.5"));
         assert_eq!(detail["source_id"], serde_json::json!("n1"));
+    }
+
+    /// The CLI's own sentences to the user stay in the thread; what its conversation view keeps
+    /// out (an `info` line, the progress of one tool call, an empty one) stays out here too.
+    #[test]
+    fn a_cli_warning_is_shown_and_its_background_lines_are_not() {
+        let line = |over: Value| {
+            let mut v = serde_json::json!({
+                "type": "system", "subtype": "informational", "session_id": "s", "uuid": "i1",
+                "content": "Claude can't use thinking from another organization", "level": "warning",
+            });
+            v.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+            cli(v)
+        };
+        let mut asm = seeded();
+        let (subtype, detail) = first_notice(asm.ingest(&line(serde_json::json!({})))).expect("a notice");
+        assert_eq!(subtype, "cli_notice");
+        assert_eq!(detail["message"], "Claude can't use thinking from another organization");
+        assert_eq!(detail["level"], "warning");
+        assert_eq!(detail["source_id"], "i1");
+        for quiet in [
+            serde_json::json!({ "level": "info" }),
+            serde_json::json!({ "level": null }),
+            serde_json::json!({ "tool_use_id": "t1" }),
+            serde_json::json!({ "content": "  " }),
+        ] {
+            assert!(first_notice(asm.ingest(&line(quiet.clone()))).is_none(), "{quiet}");
+        }
+    }
+
+    /// `/clear` (the line is one captured on 2.1.354) empties Claude's context but not the
+    /// thread, which says where that happened.
+    #[test]
+    fn a_cleared_conversation_says_so_in_the_thread() {
+        let mut asm = seeded();
+        let (subtype, detail) = first_notice(asm.ingest(&cli(serde_json::json!({
+            "type": "conversation_reset", "new_conversation_id": "378a1cf6-3b92-4cfb-9960-8ee970072b60",
+            "uuid": "378a1cf6-3b92-4cfb-9960-8ee970072b60", "trigger": "clear",
+            "user_message_uuid": "7ff9b34d-c0dd-4c8a-b4cc-b815e24a05fa", "timestamp": "2026-12-21T21:19:42.197Z",
+            "session_id": "6a483625-bdc7-464c-91f9-7265682f286f",
+        }))))
+        .expect("a notice");
+        assert_eq!(subtype, "cli_notice");
+        assert_eq!(detail["level"], "notice");
+        assert!(detail["message"].as_str().unwrap().starts_with("Conversation cleared"));
+    }
+
+    /// Asked to run in Code Mode and not doing so: the state stops claiming it, and says why.
+    /// An ordinary session's notifications change nothing.
+    #[test]
+    fn a_refused_code_mode_is_no_longer_claimed() {
+        let note = cli(serde_json::json!({
+            "type": "system", "subtype": "notification", "session_id": "s", "uuid": "n1", "priority": "high",
+            "key": "code-mode-opt-in", "text": "Code Mode is on, but this session isn't using it.",
+        }));
+        let mut asm = seeded();
+        assert!(asm.ingest(&note).is_empty());
+        asm.seed_code_mode(true);
+        let events = asm.ingest(&note);
+        assert!(events.iter().any(|e| matches!(e, SessionEvent::State(s) if !s.code_mode)));
+        let (subtype, detail) = first_notice(events).expect("the reason");
+        assert_eq!(subtype, "cli_notice");
+        assert_eq!(detail["message"], "Code Mode is on, but this session isn't using it.");
+        assert!(asm.ingest(&note).is_empty(), "said once");
     }
 
     /// The CLI names the same lines on the replacing message, then at the end of the turn.
@@ -6499,7 +6624,7 @@ mod tests {
         }))
         .unwrap();
         let (_, detail) = first_notice(asm.ingest(&init)).expect("a model change notice");
-        assert_eq!(detail["from"], serde_json::json!("Opus 5.5"));
+        assert_eq!(detail["from"], serde_json::json!("Opus 5.6"));
         assert_eq!(detail["to"], serde_json::json!("Fable 5.2"));
     }
 
@@ -6541,6 +6666,45 @@ mod tests {
             matches!(e, SessionEvent::State(s) if s.retry.is_none())
         });
         assert!(cleared, "the notice must disappear once the model answers");
+        assert!(asm.state.retry.is_none());
+    }
+
+    /// REGRESSION: a current CLI announces a retry as `api_retry` (the line below is one
+    /// captured on 2.1.354 with the network cut), which fell into `Unknown` — so a turn with
+    /// no network simply looked stuck.
+    #[test]
+    fn a_current_clis_retry_reaches_the_ui_and_says_what_it_waits_for() {
+        let mut asm = seeded();
+        let retry = |over: Value| {
+            let mut v = serde_json::json!({
+                "type": "system", "subtype": "api_retry", "attempt": 2, "max_retries": 10,
+                "retry_delay_ms": 1104, "error_status": null, "error": "unknown",
+                "session_id": "d037627e-bf2f-45d9-8e54-b80b007c9234",
+                "uuid": "bfa9e802-e9dc-4e27-a0de-f8d5819b9aac", "written_at": "2026-12-21T21:17:19.972Z",
+            });
+            v.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+            cli(v)
+        };
+        let _ = asm.ingest(&retry(serde_json::json!({})));
+        let r = asm.state.retry.clone().expect("retry state");
+        assert_eq!((r.attempt, r.max, r.status), (Some(2), Some(10), None));
+        assert_eq!(r.error.as_deref(), Some("unknown"));
+        assert_eq!(r.limit_resets_at, None);
+
+        // Waiting for the usage limit to reset.
+        let _ = asm.ingest(&retry(serde_json::json!({
+            "error": "rate_limit", "error_status": 429,
+            "usage_limit": { "rate_limit_type": "five_hour", "resets_at": 1797890000 },
+        })));
+        let r = asm.state.retry.clone().expect("retry state");
+        assert_eq!((r.status, r.limit_resets_at), (Some(429), Some(1_797_890_000)));
+        assert_eq!(r.limit.as_deref(), Some("five_hour"));
+
+        // The model answering clears it.
+        let _ = asm.ingest(&cli(serde_json::json!({
+            "type": "stream_event",
+            "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "hi" } }
+        })));
         assert!(asm.state.retry.is_none());
     }
 
@@ -6613,6 +6777,19 @@ mod tests {
                 assert_eq!(s.error.as_deref(), Some("bridge closed"));
             }
             other => panic!("expected one RemoteControl error event, got {other:?}"),
+        }
+
+        // What a current CLI calls a broken bridge.
+        for state in ["failed", "policy_disabled"] {
+            let failed = cli(serde_json::json!({
+                "type": "system", "subtype": "bridge_state", "state": state, "detail": "session expired"
+            }));
+            match asm.ingest(&failed).as_slice() {
+                [SessionEvent::RemoteControl(s)] => {
+                    assert_eq!((s.status.as_str(), s.error.as_deref()), ("error", Some("session expired")));
+                }
+                other => panic!("expected one RemoteControl error event for {state}, got {other:?}"),
+            }
         }
 
         // A `connected`/unknown state on bridge_state is NOT authoritative → ignored.

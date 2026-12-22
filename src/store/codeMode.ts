@@ -14,7 +14,7 @@ import { usePermissionPrefs } from "./permissions";
 /** The one sentence the UI says about Code Mode wherever it shows it. */
 export const CODE_MODE_NOTE =
   "Code Mode (experimental): Claude writes JavaScript that makes several tool calls in one step. " +
-  "Remote control isn't available in Code Mode, nor is the Artifact tool.";
+  "Claude can't publish artifacts in Code Mode.";
 
 /** Pure core of {@link useCodeMode}. */
 export function codeModeOf(input: {

@@ -52,12 +52,12 @@ export interface PermissionPrefs {
   autoBackgroundTasks: boolean;
   /** Start NEW local Claude conversations in Code Mode (CLI ≥ 2.1.323, experimental): the model
    *  writes JavaScript that makes several tool calls in one step. Read at a fresh spawn only —
-   *  the mode is fixed by a session's first run (the CLI resumes a Code Mode session only in
-   *  Code Mode, and ignores the switch for one that was not), and the core follows the
-   *  transcript on a resume (`history::transcript_started_in_code_mode`).
+   *  the mode is fixed by a session's first run (the CLI ignores the switch for a session that
+   *  was not in it), and the core follows the transcript on a resume
+   *  (`history::transcript_runs_in_code_mode`).
    *
-   *  OFF by default: experimental, and such a conversation has no Remote Control and no
-   *  Artifact tool (the CLI runs Code Mode only as an Agent SDK host). */
+   *  OFF by default: experimental, and such a conversation can't publish artifacts (the CLI
+   *  runs Code Mode only as an Agent SDK host, which it gives no artifact tools). */
   codeMode: boolean;
 }
 

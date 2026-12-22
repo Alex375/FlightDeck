@@ -222,17 +222,34 @@ Subtypes: `init`, `status`, `compact_boundary`, `model_refusal_fallback`, `task_
   the CLI turns it on ONLY with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the FLAG settings
   (`--settings={"env":{…}}`; the process env alone → refused `not_passed`) AND an Agent SDK
   entrypoint (`CLAUDE_CODE_ENTRYPOINT=sdk-cli|sdk-ts|sdk-py`; `tosse-code` → refused `entrypoint`).
-  Both refusals are silent. No terminal opt-in is needed in that case.
+  No terminal opt-in is needed in that case. Refused, or resumed in a session that left Code Mode,
+  the CLI says so (live, 2.1.354) in `system/notification{key:"code-mode-opt-in", text,
+  code_mode_refusal?}` and runs the ordinary tools.
   - Live wire: NO `REPL` in `system/init.tools` and no `REPL` tool_use on stdout — only the calls the
     script makes, as ordinary `tool_use`/`tool_result` whose ids start `toolu_cc_`. A call that needs
     approval streams its `tool_use` first, then `can_use_tool` with the same `tool_use_id`.
   - Disk: the transcript's first line of each run is `{"type":"repl-mode","replMode":true}` (an
     ordinary session has none), and the `REPL` tool_use (`input.code`) + its result precede the inner
     calls.
-  - `control_request{remote_control}` → `error: "Remote control isn't available in Code Mode
-    (experimental) yet…"`. `--resume` of a Code Mode session WITHOUT it → stderr `Failed to resume
-    session: This session was started in Code Mode…`, `result{subtype:"error_during_execution"}`,
-    exit 1. Side effects: `sdk-cli` drops the `Artifact*` tools; Code Mode drops `SendToProject*`.
+  - `control_request{remote_control}` works since 2.1.339 (live on 2.1.354; before: `error: "Remote
+    control isn't available in Code Mode…"`). `--resume` of a Code Mode session WITHOUT it moves it
+    to the ordinary tools for good (live, 2.1.354): an `informational` warning, then the transcript
+    marker gains `"left":true` and Code Mode is never used again in that session. (≤ 2.1.338: stderr
+    `Failed to resume session…`, exit 1.) Side effect: `sdk-cli` gets no artifact tools — neither
+    `Artifact` nor the `claude-artifacts` MCP server.
+  - Disk, since ~2.1.350: `call-started` / `host-row` lines double each inner call as it runs; the
+    ordinary `assistant`/`user` lines still follow, so a reader ignores them.
+- **Artifacts through the CLI's own MCP server** (`confirmed`, real transcripts of 2.1.351): the
+  built-in `Artifact` tool gives way, in the middle of a session, to the `claude-artifacts` server —
+  `mcp__claude-artifacts__publish_files{files:[{as,path}], title?, icon?, label?, slug?,
+  base_version?}`, `publish_version{content,…}`, `edit_version{slug, edits,…}`,
+  `create_from_type{slug, title?}`. Answer = a JSON text block `{url, slug, title, icon, seq,
+  version, own_file_count,…}`, then a note to Claude. `slug` is a UUID; the link's id is the same
+  128 bits in base58 on 22 characters. Without `slug` a publish always mints a new artifact.
+- **`system/informational`** (`{content, level, tool_use_id?}`): `level` `notice|suggestion|warning`
+  is meant for the conversation, `info` for the transcript viewer only. Seen live on 2.1.354: a
+  resume under another account ("Claude can't use thinking from another organization…"), a Code Mode
+  session resumed without it. Persisted as is in the transcript.
 - **Background MCP calls** (`confirmed` live, 2.1.332 — fixtures
   `supervisor/fixtures/capture_mcp_task{,_stopped}_live.jsonl`). An MCP tool call still running
   after `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` (default 120000), or one the server runs as an MCP

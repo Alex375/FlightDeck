@@ -237,11 +237,12 @@ pub struct SpawnConfig {
     ///    env block) — the process env alone is refused (`not_passed`);
     ///  - the entrypoint is an Agent SDK one (`sdk-cli`/`sdk-ts`/`sdk-py`) — `tosse-code` is
     ///    refused (`entrypoint`), so this spawn announces itself as `sdk-cli`.
-    /// Both refusals are SILENT (the session just runs with the ordinary tools). Side effects
-    /// of `sdk-cli`: the `Artifact` tools are not offered; of Code Mode: no Remote Control
-    /// (refused with an error), no `SendToProject*`. A session started in Code Mode can be
-    /// resumed ONLY in Code Mode — the caller turns it on for such a resume
-    /// (`history::transcript_started_in_code_mode`).
+    /// A refusal leaves the session on the ordinary tools; the CLI says so in a
+    /// `code-mode-opt-in` notification, which takes the state's `code_mode` back. Side effect of
+    /// `sdk-cli`: no artifact tools at all. Remote Control works in Code Mode since 2.1.339 (an
+    /// older CLI answers the request with an error). A Code Mode session resumed without it
+    /// leaves it for good — the caller turns it on for such a resume
+    /// (`history::transcript_runs_in_code_mode`).
     pub code_mode: bool,
     /// When set, this session runs on a REMOTE host: ssh executes `flightdeckd
     /// attach`, and the DAEMON on the server owns the actual `claude` process —
@@ -4561,8 +4562,8 @@ done
     }
 
     /// Live check of the Code Mode spawn: `SpawnConfig.code_mode` must really start the CLI in
-    /// Code Mode — both of its silent refusals (`entrypoint`, `not_passed`) look exactly like an
-    /// ordinary session on the wire. The only live trace of the mode is the id of a call a
+    /// Code Mode — a refusal (`entrypoint`, `not_passed`) leaves an ordinary session. The only
+    /// live trace of the mode being ON is the id of a call a
     /// script makes: `toolu_cc_…` instead of `toolu_…`. Run it with a CLEAN environment (no
     /// `CLAUDECODE`/`CLAUDE_CODE_CHILD_SESSION` inherited from an agent session, which the CLI
     /// reads as a child session):

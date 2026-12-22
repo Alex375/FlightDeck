@@ -1710,9 +1710,9 @@ function CodeModePrefs() {
             (search, filter, edit, run the tests) instead of one call at a time. You still see each
             call and approve it as usual. A conversation keeps the mode it started in for its whole
             life, so this only affects conversations started afterwards, on this Mac. Needs Opus,
-            Sonnet or Haiku 5.5, or Fable 5.2. In Code Mode there is{" "}
-            <strong>no remote control and no Artifact tool</strong>, and Claude Code may change or
-            remove the mode in any release. <strong>Off by default.</strong>
+            Sonnet or Haiku 5.5, Fable 5.2, or a later model. In Code Mode{" "}
+            <strong>Claude can't publish artifacts</strong>, and Claude Code may change or remove
+            the mode in any release. <strong>Off by default.</strong>
             {unsupported ? ` Needs Claude Code ${CODE_MODE_MIN_CLI} or later; this Mac runs ${installedCli}.` : null}
           </>
         }

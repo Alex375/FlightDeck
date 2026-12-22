@@ -243,6 +243,7 @@ export function noticeDetailText(d: Record<string, JsonValue> | null): string | 
  *   - `task_failed`: a discreet inline line (failed background task) with a detail toggle.
  *   - `compact_boundary`: a full-width "Conversation compacted" separator.
  *   - `model_refusal_fallback`: a subtle inline line with the CLI's own explanation.
+ *   - `cli_notice`: a subtle inline line — a warning the CLI addresses to the user.
  *   - `control_error` + every subtype in NOTICE_ERROR_HEADINGS (and the generic `error`):
  *     a visible red error bubble — never silent.
  *   - any other subtype: nothing (stays quiet). */
@@ -280,11 +281,14 @@ export function NoticeBlock({ subtype, detail }: { subtype: string; detail: Json
 
   // A refusal fallback, in the CLI's own words (whose safeguards flagged the message, which
   // model took over, a link to learn more). Not an error: the turn carried on.
-  if (subtype === "model_refusal_fallback") {
+  // Same line for a warning of the CLI's own (it runs without Code Mode after all, it can't
+  // reuse the thinking of another account…): the terminal shows it, so the thread does.
+  if (subtype === "model_refusal_fallback" || subtype === "cli_notice") {
     return (
       <div className={styles.controlChange + " cv-ctlchange"}>
-        <Ico name="alert" className="sm" />
-        <span>
+        <Ico name={get("level") === "notice" ? "spark" : "alert"} className="sm" />
+        {/* A CLI warning is a headline, a line break, then its explanation. */}
+        <span style={{ whiteSpace: "pre-line" }}>
           <LinkText text={get("message") ?? ""} />
         </span>
       </div>

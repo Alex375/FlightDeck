@@ -101,6 +101,7 @@ export type {
   Pong,
   RemoteControlState,
   RemoteLinkState,
+  RetryState,
   RemoteStatus,
   RemoteDevicesStatus,
   CleartextServer,

@@ -307,9 +307,9 @@ pub struct SpawnFlags {
     pub auto_background_tasks: bool,
     /// Start a NEW conversation in Code Mode (Settings → Claude Code → Behavior, experimental).
     /// Only a local Claude spawn without `resume` reads it: a resumed session keeps whatever
-    /// mode it was started in (its transcript says — see `history::transcript_started_in_code_mode`),
-    /// since the CLI resumes a Code Mode session only in Code Mode, and ignores the switch for
-    /// one that was not.
+    /// mode its transcript says (see `history::transcript_runs_in_code_mode`): resumed without
+    /// it, a Code Mode session leaves it for good, and the CLI ignores the switch for one that
+    /// was not in it.
     #[serde(default)]
     pub code_mode: bool,
     /// Advertise the in-process "flightdeck" MCP server to this session (Settings →
@@ -518,14 +518,14 @@ pub async fn spawn_session(
     cfg.allow_bypass_permissions = allow_bypass_permissions;
     cfg.deny_instead_of_prompting = deny_instead_of_prompting;
     cfg.auto_background_tasks = auto_background_tasks;
-    // Code Mode is fixed by the session's FIRST run: a resume follows its transcript (the CLI
-    // refuses to resume a Code Mode session without it), a new session follows the switch.
+    // Code Mode is fixed by the session's FIRST run: a resume follows its transcript (without
+    // it, the CLI moves a Code Mode session to the ordinary tools), a new session the switch.
     // Local Claude only — a server's daemon launches `claude` in a way that refuses it, and
     // Codex has no such mode.
     cfg.code_mode = matches!(backend, Backend::Claude)
         && remote_machine.is_none()
         && match cfg.resume.as_deref() {
-            Some(session_id) => crate::supervisor::history::transcript_started_in_code_mode(session_id),
+            Some(session_id) => crate::supervisor::history::transcript_runs_in_code_mode(session_id),
             None => code_mode,
         };
     // Held from resolving the account slot until the session is REGISTERED below, so a

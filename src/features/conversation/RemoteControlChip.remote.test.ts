@@ -105,6 +105,19 @@ afterEach(() => {
   container.remove();
 });
 
+describe("the Remote Control chip in Code Mode", () => {
+  it("wears the mode's mark beside a switch that works (the CLI bridges Code Mode since 2.1.339)", () => {
+    act(() => useConversationStore.getState().applyState("c1", state({ code_mode: true })));
+    mount();
+    expect(container.querySelector("[data-code-mode]")).not.toBeNull();
+    expect(toggle()!.disabled).toBe(false);
+    // Taken back by the CLI (it runs the ordinary tools after all): the mark goes too.
+    act(() => useConversationStore.getState().applyState("c1", state({ code_mode: false })));
+    expect(container.querySelector("[data-code-mode]")).toBeNull();
+    expect(toggle()).not.toBeNull();
+  });
+});
+
 describe("the Remote Control chip while a remote link is down", () => {
   it("offers no switch, and says why — naming the server", () => {
     act(() => useConversationStore.getState().applyState("c1", state({ link: { kind: "reconnecting", attempt: 2, since_ms: 0, retry_at_ms: null, slowed: false } })));
