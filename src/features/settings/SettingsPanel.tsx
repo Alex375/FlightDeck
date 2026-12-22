@@ -1708,8 +1708,8 @@ function CodeModePrefs() {
           <>
             Claude writes <strong>JavaScript that makes several tool calls in one step</strong>{" "}
             (search, filter, edit, run the tests) instead of one call at a time. You still see each
-            call and approve it as usual. A conversation keeps the mode it started in for its whole
-            life, so this only affects conversations started afterwards, on this Mac. Needs Opus,
+            call and approve it as usual. A conversation keeps the mode it started in here, so this
+            only affects conversations started afterwards, on this Mac. Needs Opus,
             Sonnet or Haiku 5.5, Fable 5.2, or a later model. In Code Mode{" "}
             <strong>Claude can't publish artifacts</strong>, and Claude Code may change or remove
             the mode in any release. <strong>Off by default.</strong>

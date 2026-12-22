@@ -1111,6 +1111,7 @@ impl Assembler {
         self.state.busy = false;
         self.state.awaiting_permission = false;
         self.state.activity = None;
+        self.state.retry = None;
         self.state.link = None;
         self.state.ended = true;
         self.state_event()
@@ -6699,6 +6700,12 @@ mod tests {
         let r = asm.state.retry.clone().expect("retry state");
         assert_eq!((r.status, r.limit_resets_at), (Some(429), Some(1_797_890_000)));
         assert_eq!(r.limit.as_deref(), Some("five_hour"));
+
+        // So does the session ending in the middle of the wait: nothing retries any more.
+        let mut ended = seeded();
+        let _ = ended.ingest(&retry(serde_json::json!({})));
+        let _ = ended.set_ended(SessionEndReason::Exited, None);
+        assert!(ended.state.retry.is_none());
 
         // The model answering clears it.
         let _ = asm.ingest(&cli(serde_json::json!({

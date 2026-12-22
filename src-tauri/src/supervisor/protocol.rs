@@ -53,7 +53,7 @@ pub enum CliMessage {
     /// The conversation was thrown away and goes on empty, under another session id: `/clear`
     /// (`trigger:"clear"`), a plan approved with the context cleared… Live on 2.1.354.
     ConversationReset {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         uuid: Option<String>,
     },
     /// Control channel — typed in subtask 2; kept raw here.
@@ -280,6 +280,13 @@ impl CliMessage {
     }
 }
 
+/// A field read when it has the expected type and taken as absent otherwise. For lines we only
+/// inform the user from: a later CLI changing one field must not lose the whole line (which, on
+/// a server conversation, also holds back the position its stream is resumed from).
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
+}
+
 /// `system` messages, discriminated by `"subtype"`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "subtype", rename_all = "snake_case")]
@@ -391,13 +398,13 @@ pub enum SystemMsg {
     /// while it waits for the account's usage limit to reset — up to hours.
     #[serde(rename = "api_retry")]
     ApiRetry {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         attempt: Option<u32>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         max_retries: Option<u32>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         error_status: Option<u32>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         error: Option<String>,
         /// `{rate_limit_type?, resets_at}` (unix seconds), kept raw: a shape we do not expect
         /// must not lose the line.
@@ -430,13 +437,13 @@ pub enum SystemMsg {
     /// organization…" on a resume under another account.
     #[serde(rename = "informational")]
     Informational {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         content: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         level: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         tool_use_id: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         uuid: Option<String>,
     },
     /// The CLI's transient notification queue (`{key, text, priority}`). Only what it says of
@@ -444,11 +451,11 @@ pub enum SystemMsg {
     /// (`key:"code-mode-opt-in"`, live on 2.1.354).
     #[serde(rename = "notification")]
     Notification {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         key: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         text: Option<String>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lenient")]
         uuid: Option<String>,
     },
     #[serde(rename = "thinking_tokens")]
@@ -1181,6 +1188,15 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(note, CliMessage::System(SystemMsg::Notification { key: Some(k), .. }) if k == "code-mode-opt-in"));
+        // A field of another type than today's costs that field, not the line.
+        let odd: CliMessage = serde_json::from_str(
+            r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":null,"error_status":"529","error":{"kind":"x"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            odd,
+            CliMessage::System(SystemMsg::ApiRetry { attempt: Some(2), max_retries: None, error_status: None, error: None, .. })
+        ));
     }
 
     /// The line captured live (claude 2.1.293) after a URL elicitation the user accepted:

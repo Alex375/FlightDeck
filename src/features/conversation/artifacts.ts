@@ -10,6 +10,10 @@
 // Two kinds of artifact come out of it:
 //  - a PAGE artifact: a self-contained HTML/Markdown file Claude wrote locally and published.
 //    Its local temp file can be previewed in-app as is.
+//  - a TYPED artifact (Claude Design canvases today, and any other Artifact type): its page
+//    belongs to the TYPE, hosted on claude.ai, and the artifact itself only carries DATA files
+//    (`canvas.json`, `.dc.html` components…). Rendering one of those local files as a page is
+//    exactly what showed a broken screen, so a typed artifact is only ever shown hosted.
 //
 // ⚠️ TWO WIRES. The built-in `Artifact` tool, and — since claude ~2.1.350, which swaps one for the
 // other in the middle of a session — the CLI's own `claude-artifacts` MCP server, one tool per
@@ -17,11 +21,6 @@
 // every page published through the second an anonymous "MCP step": no card, no chip, no panel. The
 // second is translated into the first's shape at the door ({@link artifactPublishCall}), so
 // nothing past it has to know.
-//
-//  - a TYPED artifact (Claude Design canvases today, and any other Artifact type): its page
-//    belongs to the TYPE, hosted on claude.ai, and the artifact itself only carries DATA files
-//    (`canvas.json`, `.dc.html` components…). Rendering one of those local files as a page is
-//    exactly what showed a broken screen, so a typed artifact is only ever shown hosted.
 //
 // READ-ONLY toward claude.ai: this only reads what was already published; it never issues
 // an `Artifact` publish/list call (that would be a real side-effect on the user's account).
@@ -102,8 +101,7 @@ function hasFiles(input: JsonValue): boolean {
  *  - a files-only update of a known artifact (`url` + `files`).
  *  The tool also does `action:"list"`/`"read"`/`"quickstart"` and `asset:true` UPLOADS (an
  *  image/font/PDF pushed into an existing artifact's asset store — not a page of its own); none of
- *  those is a deliverable. SINGLE source of truth for the inline card (`groupBlocks`) and the
- *  chip's list (`selectArtifacts`), so they never disagree. */
+ *  those is a deliverable. Callers go through {@link artifactPublishCall}, which knows both wires. */
 export function isArtifactPublish(input: JsonValue): boolean {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const action = field(input, "action");
@@ -469,7 +467,7 @@ export function typeNamesFromResult(content: JsonValue | undefined): Map<string,
  *    later fill targets it by `url` with a data `file_path` — grouped by file_path alone, the
  *    creation vanished and the fill became a nameless "canvas". Labels repeat across different
  *    files, so they are never a key.
- *  - Anything but a real publish ({@link isArtifactPublish}: list/read/quickstart, an asset
+ *  - Anything but a real publish ({@link artifactPublishCall}: list/read/quickstart, an asset
  *    upload) is skipped. (The inline card path uses the same predicate in `groupBlocks`.)
  *  - An artifact whose EVERY publish terminally FAILED (all versions `is_error`, no URL) is dropped
  *    from this list: it is not an openable artifact, so it must not inflate the "Artifacts (N)" chip
