@@ -31,6 +31,7 @@ function task(over: Partial<TosseTask> = {}): TosseTask {
     priority: "Haute",
     kind: "Bug",
     assignedTo: "Alexandre",
+    assignees: ["Alexandre"],
     dueDate: null,
     notes: null,
     subtaskCount: 0,

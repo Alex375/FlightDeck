@@ -56,13 +56,17 @@ describe("matching a transcript model id to the catalogue", () => {
     expect(catalogueIdForTranscriptModel("claude-fable-5-2")).toBe("fable");
     // Fable 5.1 ran under the `fable` alias until 2.1.321 — its history stays on its own row.
     expect(catalogueIdForTranscriptModel("claude-fable-5-1")).toBe("claude-fable-5-1");
-    expect(catalogueIdForTranscriptModel("claude-opus-5-5")).toBe("opus");
-    // Opus 5 ran under the `opus` alias until the alias moved on to Opus 5.5 — its
-    // history now lands on its own pinned row, never on the alias.
+    expect(catalogueIdForTranscriptModel("claude-opus-5-6")).toBe("opus");
+    // Opus 5.5 ran under the `opus` alias until it moved on to Opus 5.6 (2.1.354), and Opus 5
+    // before it — their history lands on their own pinned rows, never on the alias.
+    expect(catalogueIdForTranscriptModel("claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(pricingKeyForTranscriptModel("claude-opus-5-5")).toBe("claude-opus-5-5");
     expect(catalogueIdForTranscriptModel("claude-opus-5")).toBe("claude-opus-5");
     expect(catalogueIdForTranscriptModel("claude-opus-4-8")).toBe("claude-opus-4-8");
-    // Same story for Sonnet 5 once `sonnet` moved on to Sonnet 5.5 (2.1.284).
-    expect(catalogueIdForTranscriptModel("claude-sonnet-5-5")).toBe("sonnet");
+    // Same story for Sonnet 5.5 and Sonnet 5.
+    expect(catalogueIdForTranscriptModel("claude-sonnet-5-6")).toBe("sonnet");
+    expect(catalogueIdForTranscriptModel("claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
+    expect(pricingKeyForTranscriptModel("claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
     expect(catalogueIdForTranscriptModel("claude-sonnet-5")).toBe("claude-sonnet-5");
     expect(pricingKeyForTranscriptModel("claude-sonnet-5")).toBe("claude-sonnet-5");
     expect(catalogueIdForTranscriptModel("claude-haiku-5-5")).toBe("haiku");
@@ -156,7 +160,7 @@ describe("costing", () => {
 
   it("costs the same volume at another model's rates", () => {
     const buckets = [bucket({ output_tokens: 1_000_000 })];
-    // Fable 5.2 output is $40/M; Sonnet 5.5 is $10/M.
+    // Fable 5.2 output is $40/M; Sonnet 5.6 is $10/M.
     expect(costAtModel(buckets, "fable", CARD)).toBeCloseTo(40, 6);
     expect(costAtModel(buckets, "sonnet", CARD)).toBeCloseTo(10, 6);
     expect(costAtModel(buckets, "nope", CARD)).toBeNull();
@@ -166,7 +170,9 @@ describe("costing", () => {
     expect(DEFAULT_RATES["fable"]).toEqual({ input: 8, output: 40 });
     expect(DEFAULT_RATES["claude-fable-5-1"]).toEqual({ input: 10, output: 50 });
     expect(DEFAULT_RATES["claude-fable-5"]).toEqual({ input: 10, output: 50 });
-    expect(DEFAULT_RATES["opus"]).toEqual({ input: 4, output: 20 }); // Opus 5.5
+    expect(DEFAULT_RATES["opus"]).toEqual({ input: 4, output: 20 }); // Opus 5.6
+    expect(DEFAULT_RATES["claude-opus-5-5"]).toEqual({ input: 4, output: 20 });
+    expect(DEFAULT_RATES["claude-sonnet-5-5"]).toEqual({ input: 2, output: 10 });
     expect(DEFAULT_RATES["claude-opus-5"]).toEqual({ input: 5, output: 25 });
     expect(DEFAULT_RATES["claude-opus-4-8"]).toEqual({ input: 5, output: 25 });
     expect(DEFAULT_RATES["claude-opus-4-7"]).toEqual({ input: 5, output: 25 });

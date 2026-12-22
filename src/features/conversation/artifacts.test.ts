@@ -3,8 +3,11 @@ import type { JsonValue, NormalizedBlock } from "../../ipc/client";
 import type { SessionEntry } from "../../store/types";
 import {
   artifactHeadline,
+  artifactPublishCall,
   artifactTypeUrlFromResult,
   artifactUrlFromResult,
+  artifactUrlFromSlug,
+  artifactVersionFromResult,
   canonicalArtifactUrl,
   clearAllArtifactsCache,
   clearArtifactsCache,
@@ -388,7 +391,7 @@ describe("result parsing — typed", () => {
 
 describe("publishInfo", () => {
   it("a page publish is not typed", () => {
-    expect(publishInfo(j({ file_path: "/tmp/x.html" }), SHORT("/tmp/x.html", URL_A))).toEqual({
+    expect(publishInfo(j({ file_path: "/tmp/x.html" }), SHORT("/tmp/x.html", URL_A))).toMatchObject({
       url: URL_A,
       typeUrl: null,
       typed: false,
@@ -396,11 +399,11 @@ describe("publishInfo", () => {
     });
   });
   it("a typed create is typed from its input alone — before any result", () => {
-    expect(publishInfo(j(CREATE_INPUT), undefined)).toEqual({ url: null, typeUrl: TYPE, typed: true, multiFile: false });
+    expect(publishInfo(j(CREATE_INPUT), undefined)).toMatchObject({ url: null, typeUrl: TYPE, typed: true, multiFile: false });
   });
   it("a fill is typed, and its url comes from its input even before the result", () => {
     expect(publishInfo(j(FILL_INPUT), undefined)).toMatchObject({ url: OWN, typed: true });
-    expect(publishInfo(j(FILL_INPUT), FILL_RESULT)).toEqual({ url: OWN, typeUrl: TYPE, typed: true, multiFile: true });
+    expect(publishInfo(j(FILL_INPUT), FILL_RESULT)).toMatchObject({ url: OWN, typeUrl: TYPE, typed: true, multiFile: true });
   });
   it("flags a publish that sends sibling files (its page loads them relatively)", () => {
     expect(publishInfo(j({ file_path: "/tmp/x.html", files: { "app.css": "app.css" } }), undefined).multiFile).toBe(true);
@@ -801,5 +804,122 @@ describe("several different artifacts in ONE conversation", () => {
       { u1: SHORT("/tmp/a.html", URL_A), u2: SHORT("/tmp/b.html", URL_B) },
     );
     expect(selectArtifacts(e).map((a) => a.url)).toEqual([URL_A, URL_B]);
+  });
+});
+
+// The CLI's `claude-artifacts` MCP server (2.1.351+), which replaces the built-in `Artifact` tool.
+// Inputs and answers are real ones, cut to what is read.
+describe("publishes through the claude-artifacts server", () => {
+  const PUB = "mcp__claude-artifacts__publish_files";
+  const SLUG = "d112adde-7a3a-4991-ab04-32b113fbf10a";
+  const HOSTED = "https://claude.ai/artifact/SpQ8eRJEAWiRBvc9PASknM";
+  const PAGE = "/private/tmp/scratchpad/gallery/index.html";
+  const NOTE = { type: "text", text: "When you tell the user, say you created or updated the artifact." };
+  const ack = (over: Record<string, unknown> = {}) =>
+    [
+      {
+        type: "text",
+        text: JSON.stringify({
+          contract: "0.0.0", favicon: "", icon: "Grid", own_file_count: 1, seq: 1, slug: SLUG,
+          title: "Nouveau Flight Deck", url: HOSTED, version: "1797507256-56c0", ...over,
+        }),
+      },
+      NOTE,
+    ] as unknown as JsonValue;
+  const j = (v: unknown) => v as JsonValue;
+
+  it("derives the hosted URL from a slug (real pairs, one of them padded)", () => {
+    expect(artifactUrlFromSlug(SLUG)).toBe(HOSTED);
+    expect(artifactUrlFromSlug("0551063e-3a57-4762-83fc-ab3a5e9f557b")).toBe("https://claude.ai/artifact/1f5UryEwDfGqwc1Px6uYX4");
+    expect(artifactUrlFromSlug("bcd2878f-a88d-4094-a616-8e39d8a5fd8a")).toBe("https://claude.ai/artifact/QKN21svewxgyPb6SYRqWnd");
+    expect(artifactUrlFromSlug(HOSTED)).toBe(HOSTED);
+    expect(artifactUrlFromSlug("nope")).toBeNull();
+    expect(artifactUrlFromSlug(undefined)).toBeNull();
+  });
+
+  it("recognises its publishing tools, and nothing else", () => {
+    expect(artifactPublishCall(PUB, j({ files: [{ as: "index.html", path: PAGE }], title: "Brief", icon: "sun" }))).toEqual({
+      input: { title: "Brief", icon: "sun", file_path: PAGE },
+      viaServer: true,
+    });
+    expect(artifactPublishCall("mcp__claude-artifacts__edit_version", j({ slug: SLUG, edits: [] }))?.input).toEqual({ url: HOSTED });
+    expect(artifactPublishCall("mcp__claude-artifacts__publish_version", j({ content: "<!DOCTYPE html>", title: "T" }))?.input).toEqual({ title: "T" });
+    for (const tool of ["guide", "read_artifact", "list_artifacts", "upload_asset", "db_write"])
+      expect(artifactPublishCall(`mcp__claude-artifacts__${tool}`, j({ slug: SLUG }))).toBeNull();
+    expect(artifactPublishCall("mcp__other__publish_files", j({ files: [] }))).toBeNull();
+    expect(artifactPublishCall("Artifact", j({ action: "list" }))).toBeNull();
+  });
+
+  it("lists what it published: link, title, icon and version from the JSON answer", () => {
+    const entry = entryOf(
+      [
+        { id: "t1", blocks: [tuse("a", { files: [{ as: "index.html", path: PAGE }], title: "Nouveau Flight Deck", icon: "grid" }, PUB)] },
+        // The real update: more files, and neither title nor icon.
+        { id: "t2", blocks: [tuse("b", { slug: SLUG, files: [{ as: "index.html", path: PAGE }, { as: "2.jpg", path: "/tmp/2.jpg" }] }, PUB)] },
+      ],
+      { a: ack(), b: ack({ seq: 2, own_file_count: 8 }) },
+    );
+    const [art, ...rest] = selectArtifacts(entry);
+    expect(rest).toEqual([]);
+    expect(art).toMatchObject({ url: HOSTED, title: "Nouveau Flight Deck", latestFilePath: PAGE, multiFile: true, typed: false });
+    expect(art.versions.map((v) => v.version)).toEqual([1, 2]);
+  });
+
+  it("joins an update to its artifact before its answer lands", () => {
+    const entry = entryOf(
+      [
+        { id: "t1", blocks: [tuse("a", { files: [{ as: "index.html", path: PAGE }], title: "One" }, PUB)] },
+        { id: "t2", blocks: [tuse("b", { slug: SLUG, files: [{ as: "index.html", path: PAGE }] }, PUB)] },
+      ],
+      { a: ack() },
+    );
+    expect(selectArtifacts(entry)).toHaveLength(1);
+  });
+
+  it("keeps two artifacts published from the same file apart, one still in flight", () => {
+    const entry = entryOf(
+      [
+        { id: "t1", blocks: [tuse("a", { files: [{ as: "index.html", path: PAGE }], title: "One" }, PUB)] },
+        { id: "t2", blocks: [tuse("b", { files: [{ as: "index.html", path: PAGE }], title: "Two" }, PUB)] },
+      ],
+      { a: ack() },
+    );
+    expect(selectArtifacts(entry).map((a) => a.title)).toEqual(["One", "Two"]);
+  });
+
+  it("stops previewing the local file once the hosted page was edited in place", () => {
+    const entry = entryOf(
+      [
+        { id: "t1", blocks: [tuse("a", { files: [{ as: "index.html", path: PAGE }], title: "One" }, PUB)] },
+        { id: "t2", blocks: [tuse("b", { slug: SLUG, base_version: "1", edits: [] }, "mcp__claude-artifacts__edit_version")] },
+      ],
+      { a: ack(), b: ack({ seq: 2 }) },
+    );
+    expect(selectArtifacts(entry)[0]).toMatchObject({ url: HOSTED, latestFilePath: null });
+  });
+
+  it("names a typed artifact after its type, read from the JSON listing", () => {
+    const listing = [
+      {
+        type: "text",
+        text: JSON.stringify({
+          types: [{ description: "Slides", slug: "3e9dc3d6-8a10-4143-ac0b-5af4f2b03a61", tier: "core", title: "Slides", url: "https://claude.ai/artifact/8jTsAFQMFDb2oA8MsPJ2eL" }],
+        }),
+      },
+    ] as unknown as JsonValue;
+    const entry = entryOf(
+      [
+        { id: "t0", blocks: [tuse("l", {}, "mcp__claude-artifacts__list_types")] },
+        { id: "t1", blocks: [tuse("a", { slug: "3e9dc3d6-8a10-4143-ac0b-5af4f2b03a61", title: "Deck" }, "mcp__claude-artifacts__create_from_type")] },
+      ],
+      { l: listing, a: ack({ title: "Deck" }) },
+    );
+    expect(selectArtifacts(entry)[0]).toMatchObject({ url: HOSTED, title: "Deck", typed: true, typeName: "Slides" });
+  });
+
+  it("drops a refused publish, and never reads its text as an answer", () => {
+    const entry = entryOf([{ id: "t1", blocks: [tuse("a", { files: [], slug: SLUG }, PUB)] }], { a: "conflict: base_version is not live" }, ["a"]);
+    expect(selectArtifacts(entry)).toEqual([]);
+    expect(artifactVersionFromResult("{not json")).toBeNull();
   });
 });

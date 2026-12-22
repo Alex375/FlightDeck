@@ -35,11 +35,25 @@ async function copyText(value: string, whatFailed: string) {
  * connecting. Inactive states render a DIRECT toggle (one click enables — lazily spawning
  * the session if needed, since the bridge rides the live process).
  */
-export function RemoteControlChip({
-  session,
-  backend,
-  worktreeOnSpawn,
-}: {
+export function RemoteControlChip(props: RemoteControlProps) {
+  const server = useConvServer(props.session);
+  const codeMode = useCodeMode(props.session, !!server);
+  if (!codeMode) return <RemoteControlSwitch {...props} />;
+  // A Code Mode conversation wears the mode's mark beside the switch: nothing else in the
+  // thread tells it apart, and the mark says what the mode costs.
+  return (
+    <>
+      <Tooltip content={CODE_MODE_NOTE} label={CODE_MODE_NOTE} className="cv-codemode-wrap">
+        <span className="wf-chip cv-rc-chip cv-codemode-mark" data-code-mode="on">
+          <Ico name="code" className="sm" />
+        </span>
+      </Tooltip>
+      <RemoteControlSwitch {...props} />
+    </>
+  );
+}
+
+interface RemoteControlProps {
   session: string;
   /** Which backend's remote-control wire to drive (its state shape is shared, but the
    *  active-menu UX differs: Claude shows a URL, Codex shows a pairing code). */
@@ -48,7 +62,9 @@ export function RemoteControlChip({
    *  spawns) — forwarded so enabling remote control on a brand-new conversation still
    *  honors it instead of silently spawning in the main checkout. */
   worktreeOnSpawn?: boolean;
-}) {
+}
+
+function RemoteControlSwitch({ session, backend, worktreeOnSpawn }: RemoteControlProps) {
   const rc = useRemoteControl(session);
   const status = statusOf(rc);
   const remote = useSetRemoteControl(session);
@@ -65,10 +81,6 @@ export function RemoteControlChip({
     return !!state?.link && !state.ended;
   });
   const unreachable = linkDown && server ? remoteControlNeedsTheLink(server) : null;
-  // Code Mode refuses Remote Control ("isn't available in Code Mode (experimental) yet"), so a
-  // Code Mode conversation shows the mode's mark in this slot instead of a switch that can only
-  // fail — saying both what the mode is and why the bridge is gone.
-  const codeMode = useCodeMode(session, !!server);
 
   // The active (menu) state tracks the BRIDGE being up — NOT the presence of a pairing code.
   // (If enable succeeds but pairing/start fails, the bridge is live server-side with no code;
@@ -76,16 +88,6 @@ export function RemoteControlChip({
   // to disable it.) Claude: connected. Codex: connecting or connected — the menu then shows the
   // code, or "unavailable" + the error, and always keeps the Disable action reachable.
   const active = isCodex ? status === "connected" || status === "connecting" : status === "connected";
-
-  if (codeMode && !active) {
-    return (
-      <Tooltip content={CODE_MODE_NOTE} label={CODE_MODE_NOTE} className="cv-codemode-wrap">
-        <span className="wf-chip cv-rc-chip cv-codemode-mark" data-code-mode="on">
-          <Ico name="code" className="sm" />
-        </span>
-      </Tooltip>
-    );
-  }
 
   if (active) {
     const dotCls = status === "error" ? "err" : status === "connecting" ? "wait pulse" : "run";

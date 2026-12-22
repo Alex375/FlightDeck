@@ -205,6 +205,12 @@ export function flightdeckStepLabel(
     }
     case "unlink_tosse_task":
       return "Unlink the TOSSE task";
+    case "get_task_opening_prompt":
+      return "Read the task opening prompt";
+    case "set_task_opening_prompt":
+      return asObject(input)?.reset === true
+        ? "Restore the built-in task opening prompt"
+        : "Change the task opening prompt";
     case "add_repo": {
       const p = field(input, "path");
       return p?.trim() ? `Add folder ${basename(p)}` : "Add a folder";

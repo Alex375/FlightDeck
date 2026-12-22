@@ -1917,6 +1917,13 @@ pub struct TosseTask {
     /// keyword; the wire name is handled by the parser, not by serde.
     pub kind: Option<String>,
     pub assigned_to: Option<String>,
+    /// Who the task is assigned to, by display name (`assignees[].name`) — what the Flight
+    /// Deck reads to keep the tasks of the person signed in. Empty for an unassigned task,
+    /// and for a payload that predates multi-assignment (then only `assigned_to` speaks).
+    pub assignees: Vec<String>,
+    /// When work on the task STARTS (« à traiter à partir du »), as the CRM sends it: an ISO
+    /// date-time. A legacy date-only value comes back at 00:00 UTC. Not a deadline any more —
+    /// the CRM moves a task to « En cours » on its own once this moment has passed.
     pub due_date: Option<String>,
     pub notes: Option<String>,
     pub subtask_count: u32,
@@ -2197,6 +2204,16 @@ fn parse_task(v: &Value) -> R<TosseTask> {
         priority: s("priority"),
         kind: s("type"),
         assigned_to: s("assignedTo"),
+        assignees: v
+            .get("assignees")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|a| a.get("name").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
         due_date: s("dueDate"),
         notes: s("notes"),
         subtask_count: n("subtaskCount"),
@@ -2280,6 +2297,57 @@ pub async fn set_task_status(task_id: &str, status: &str) -> R<()> {
         reqwest::Method::PATCH,
         &format!("/api/v1/tasks/{task_id}"),
         &serde_json::json!({ "status": status }),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Move a task to another status AND set when it starts, in one write (`PATCH
+/// /api/v1/tasks/:id`) — the Flight Deck's « Postpone »: back to « À faire » with a start
+/// date-time, so the CRM brings it back to « En cours » at that moment.
+///
+/// One request on purpose: two writes would leave a window where the task is « À faire »
+/// with its OLD, already-passed start — exactly what the CRM's start job moves straight back
+/// to « En cours ». `due_date` is passed through as given (an ISO date-time with offset).
+pub async fn reschedule_task(task_id: &str, status: &str, due_date: &str) -> R<()> {
+    api_write(
+        reqwest::Method::PATCH,
+        &format!("/api/v1/tasks/{task_id}"),
+        &serde_json::json!({ "status": status, "dueDate": due_date }),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Record that `task_id` is blocked by `blocker_id` (`POST /api/v1/tasks/:id/relations`).
+///
+/// The CRM keeps the task « À faire » while the blocker is not done, and moves it back to
+/// « En cours » once it is. A cycle or an unknown task comes back as the CRM's own
+/// readable 400/404. `blocker_id` travels in the BODY, so it is checked here the way the
+/// path segment is checked by [`api_url`]: only a canonical UUID is sent.
+pub async fn add_task_blocker(task_id: &str, blocker_id: &str) -> R<()> {
+    if !is_canonical_uuid(blocker_id) {
+        return Err(TosseError::Protocol(format!(
+            "« {blocker_id} » is not a TOSSE task id"
+        )));
+    }
+    api_write(
+        reqwest::Method::POST,
+        &format!("/api/v1/tasks/{task_id}/relations"),
+        &serde_json::json!({ "type": "blocked_by", "blockingTaskId": blocker_id }),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Delete a task the way the CRM does (`DELETE /api/v1/tasks/:id`): it is ARCHIVED, with its
+/// subtasks, never destroyed — and the tasks it was blocking are freed. The Flight Deck's
+/// « Delete task »; a status write to « Archivé » would leave the subtasks behind.
+pub async fn archive_task(task_id: &str) -> R<()> {
+    api_write(
+        reqwest::Method::DELETE,
+        &format!("/api/v1/tasks/{task_id}"),
+        &serde_json::json!({}),
     )
     .await
     .map(|_| ())
@@ -3418,8 +3486,10 @@ mod tests {
                 "client": { "id": "c1", "name": "Interne", "website": null, "logoUrl": "https://x/logo.png" },
                 "tasks": [
                     { "id": "t1", "title": "Lot 2", "priority": "Haute", "assignedTo": "Alexandre",
-                      "dueDate": null, "notes": null, "type": "Code", "status": "En cours",
-                      "subtaskCount": 4, "subtaskDone": 1 },
+                      "assignees": [{ "userId": "u1", "name": "Alexandre", "initials": "JO" },
+                                    { "userId": "u2", "name": "Armand", "initials": "C8" }],
+                      "dueDate": "2026-12-20T08:00:00.000Z", "notes": null, "type": "Code",
+                      "status": "En cours", "subtaskCount": 4, "subtaskDone": 1 },
                     { "id": "t2", "title": "Lot 1", "priority": "Haute", "assignedTo": "Alexandre",
                       "dueDate": null, "notes": null, "type": "Code", "status": "Review",
                       "subtaskCount": 0, "subtaskDone": 0 }
@@ -3452,6 +3522,12 @@ mod tests {
         // `type` is a Rust keyword; the wire name must still be picked up.
         assert_eq!(p.tasks[0].kind.as_deref(), Some("Code"));
         assert_eq!((p.tasks[0].subtask_done, p.tasks[0].subtask_count), (1, 4));
+        // The assignees by name (what the Flight Deck filters on), and the start date-time
+        // carried verbatim — its hour included.
+        assert_eq!(p.tasks[0].assignees, vec!["Alexandre".to_string(), "Armand".to_string()]);
+        assert_eq!(p.tasks[0].due_date.as_deref(), Some("2026-12-20T08:00:00.000Z"));
+        // A row from before multi-assignment has no `assignees`: empty, not an error.
+        assert!(p.tasks[1].assignees.is_empty());
         // A paused project is reported by name with NO tasks — the view says so rather than
         // showing it as having nothing left to do.
         assert_eq!(b.paused_projects.len(), 1);

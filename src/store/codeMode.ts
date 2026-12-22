@@ -1,6 +1,7 @@
 // Whether a conversation runs in Code Mode — the CLI's experimental mode where Claude writes
 // JavaScript that makes several tool calls in one step (see `transport::SpawnConfig::code_mode`
-// on the Rust side). The mode is fixed by a session's FIRST run, so it is known:
+// on the Rust side). The mode is fixed by a session's FIRST run (only a resume without it, in a
+// terminal say, ends it), so it is known:
 //  - from the live session state (`code_mode`, set by the core at spawn) once a process runs;
 //  - before the first spawn, from the switch the spawn will read (Settings → Claude Code →
 //    Behavior), for a local Claude conversation that has no session yet.
@@ -14,7 +15,7 @@ import { usePermissionPrefs } from "./permissions";
 /** The one sentence the UI says about Code Mode wherever it shows it. */
 export const CODE_MODE_NOTE =
   "Code Mode (experimental): Claude writes JavaScript that makes several tool calls in one step. " +
-  "Remote control isn't available in Code Mode, nor is the Artifact tool.";
+  "Claude can't publish artifacts in Code Mode.";
 
 /** Pure core of {@link useCodeMode}. */
 export function codeModeOf(input: {

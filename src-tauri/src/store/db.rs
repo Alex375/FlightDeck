@@ -2784,6 +2784,11 @@ impl Store {
         self.vault.read().unwrap().problem().map(|(reason, lost)| (reason.to_string(), lost))
     }
 
+    /// The loaded remote-access data key, for the update that hands it to the next build.
+    pub fn vault_data_key(&self) -> Option<[u8; 32]> {
+        self.vault.read().unwrap().data_key()
+    }
+
     fn seal_secret(&self, slot: &str, value: &str) -> rusqlite::Result<String> {
         self.vault.read().unwrap().seal(slot, value).map_err(vault_error)
     }

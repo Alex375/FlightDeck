@@ -50,14 +50,16 @@ const SLOT_ORDER = [
   // (2.1.321): the most recent history outweighs Fable 5's, and ONE swap shifts no other hue.
   "claude-fable-5-1",
   "opus",
-  "claude-opus-4-8",
+  // Opus 5.5 took this slot from Opus 4.8 when `opus` moved on to Opus 5.6 (2.1.354): three
+  // months of Opus 5.5 history outweigh 4.8's, and swapping ONE slot shifts no other hue.
+  "claude-opus-5-5",
   "sonnet",
   "haiku",
   // Opus 5 took this slot from Opus 4.7 when the `opus` alias moved on to Opus 5.5: a
   // month of Opus 5 history outweighs 4.7's, and swapping ONE slot shifts no other hue.
   "claude-opus-5",
-  // Sonnet 5 took Sonnet 4.6's the same way when `sonnet` moved on to Sonnet 5.5 (2.1.284).
-  "claude-sonnet-5",
+  // Sonnet 5.5 took Sonnet 5's the same way when `sonnet` moved on to Sonnet 5.6 (2.1.354).
+  "claude-sonnet-5-5",
 ];
 
 /**

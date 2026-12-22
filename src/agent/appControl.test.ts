@@ -85,6 +85,8 @@ import { useConversationStore } from "../store/conversationStore";
 import { useAppControlPrefs } from "../store/appControl";
 import type { Turn } from "../store/types";
 import { useDisplay } from "../store/display";
+import { useFlightDeckPrefs } from "../store/flightDeckPrefs";
+import { DEFAULT_OPENING_PROMPT } from "../features/flightdeck/tasks/openingPrompt";
 import { useToasts } from "../store/toasts";
 import {
   buildAgentMessageEnvelope,
@@ -1652,6 +1654,7 @@ describe("appControl — link_tosse_task / unlink_tosse_task", () => {
       priority: null,
       kind: null,
       assignedTo: null,
+      assignees: [],
       dueDate: null,
       notes: null,
       subtaskCount: 0,
@@ -2481,5 +2484,45 @@ describe("appControl — past conversations on paired servers", () => {
     await expect(executeAppControlTool("reopen_conversation", { session_id: "s-gone" }, null, helpers())).rejects.toThrow(
       /no past conversation .*Down box unreachable/,
     );
+  });
+});
+
+describe("appControl — the task opening prompt", () => {
+  type Out = Record<string, unknown>;
+  const run = (tool: string, args: Record<string, unknown> = {}) =>
+    executeAppControlTool(tool, args, "session-7", helpers()) as Promise<Out>;
+
+  beforeEach(() => {
+    useFlightDeckPrefs.getState().set({ openingPrompt: null });
+  });
+
+  it("reads the built-in prompt with its placeholders", async () => {
+    const out = await run("get_task_opening_prompt");
+    expect(out).toMatchObject({ prompt: DEFAULT_OPENING_PROMPT, is_default: true });
+    expect(out.placeholders).toContain("{{task}}");
+  });
+
+  it("replaces the prompt, then restores the built-in one", async () => {
+    const set = await run("set_task_opening_prompt", { prompt: "Brief me on {{task}}." });
+    expect(set).toMatchObject({ saved: true, is_default: false, previous_was_default: true });
+    expect(set.note).toBeUndefined();
+    expect(useFlightDeckPrefs.getState().openingPrompt).toBe("Brief me on {{task}}.");
+    expect(await run("get_task_opening_prompt")).toMatchObject({ prompt: "Brief me on {{task}}.", is_default: false });
+
+    const reset = await run("set_task_opening_prompt", { reset: true });
+    expect(reset).toMatchObject({ reset: true, is_default: true, previous_was_default: false });
+    expect(useFlightDeckPrefs.getState().openingPrompt).toBeNull();
+  });
+
+  it("warns when the prompt names no task, and refuses an empty or oversized one", async () => {
+    expect((await run("set_task_opening_prompt", { prompt: "Brief me." })).note).toMatch(/appended/);
+    await expect(run("set_task_opening_prompt", { prompt: "   " })).rejects.toThrow(/non-empty/);
+    await expect(run("set_task_opening_prompt", { prompt: "x".repeat(20_001) })).rejects.toThrow(/limit/);
+  });
+
+  it("is in-app only: a remote caller cannot change it", async () => {
+    await expect(
+      executeBridgedAppControlTool("set_task_opening_prompt", { prompt: "x {{task}}" }, null, helpers()),
+    ).rejects.toThrow(/not available to remote callers/);
   });
 });

@@ -100,6 +100,11 @@ import type { View } from "../ui/shortcuts";
 // builds the same CRM link from the same agent-supplied field. See its module doc.
 import { canonicalTosseTaskId, sameTaskId } from "../features/tosse/taskId";
 import { isElicitation } from "./elicitation";
+import { OPENING_PROMPT_MAX, useFlightDeckPrefs } from "../store/flightDeckPrefs";
+import {
+  DEFAULT_OPENING_PROMPT,
+  OPENING_PROMPT_PLACEHOLDERS,
+} from "../features/flightdeck/tasks/openingPrompt";
 import { attentionFields } from "../voice/announce";
 import { chordLabel, MACHINE } from "../ui/platform";
 
@@ -1807,6 +1812,50 @@ function unlinkTosseTask(session: string | null) {
   return { conversation_id: conv.id, unlinked: true, previous };
 }
 
+// ---- Flight Deck: the task opening prompt ---------------------------------------
+
+/** The opening prompt Flight Deck sends to each task conversation it opens. */
+function getTaskOpeningPrompt() {
+  const stored = useFlightDeckPrefs.getState().openingPrompt;
+  return {
+    prompt: stored ?? DEFAULT_OPENING_PROMPT,
+    is_default: stored === null,
+    default_prompt: DEFAULT_OPENING_PROMPT,
+    placeholders: [...OPENING_PROMPT_PLACEHOLDERS],
+    max_length: OPENING_PROMPT_MAX,
+  };
+}
+
+/** Replace (or reset) the opening prompt. Refuses an empty or oversized text rather than
+ *  storing something the pref would silently drop or cut. */
+function setTaskOpeningPrompt(args: Record<string, unknown>) {
+  const prefs = useFlightDeckPrefs.getState();
+  const previousWasDefault = prefs.openingPrompt === null;
+  if (args.reset === true) {
+    prefs.set({ openingPrompt: null });
+    return { reset: true, is_default: true, previous_was_default: previousWasDefault };
+  }
+  const prompt = args.prompt;
+  if (typeof prompt !== "string" || !prompt.trim())
+    throw new Error("set_task_opening_prompt: pass `prompt` (non-empty text) or `reset: true`");
+  if (prompt.length > OPENING_PROMPT_MAX)
+    throw new Error(
+      `set_task_opening_prompt: the prompt is ${prompt.length} characters; the limit is ${OPENING_PROMPT_MAX}`,
+    );
+  const isDefault = prompt.trim() === DEFAULT_OPENING_PROMPT.trim();
+  prefs.set({ openingPrompt: isDefault ? null : prompt });
+  const namesTask = prompt.includes("{{task}}") || prompt.includes("{{task_id}}");
+  return {
+    saved: true,
+    is_default: isDefault,
+    previous_was_default: previousWasDefault,
+    length: prompt.length,
+    ...(namesTask
+      ? {}
+      : { note: "no {{task}} or {{task_id}} placeholder: the task's facts will be appended at the end" }),
+  };
+}
+
 // ---- Dispatch ----------------------------------------------------------------
 
 /**
@@ -1932,6 +1981,10 @@ export async function executeAppControlTool(
       return linkTosseTask(args, session);
     case "unlink_tosse_task":
       return unlinkTosseTask(session);
+    case "get_task_opening_prompt":
+      return getTaskOpeningPrompt();
+    case "set_task_opening_prompt":
+      return setTaskOpeningPrompt(args);
     case "watch_conversation":
       return watchConversationTool(args, session);
     case "unwatch_conversation":

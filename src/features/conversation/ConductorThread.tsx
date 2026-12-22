@@ -17,6 +17,7 @@ import type {
 } from "../../ipc/client";
 import { commands } from "../../ipc/client";
 import { useAnswerPermission, useCancelQueuedMessage, useSendQueuedNow } from "../../ipc/useCommands";
+import { retryText } from "../../agent/apiRetry";
 import { classifyAsk, field } from "../../agent/ask";
 import { isElicitation } from "../../agent/elicitation";
 import { useActivityLabel, useActivityIsThought, useSubAgentActivity } from "../../store/activity";
@@ -2048,15 +2049,12 @@ function WorkingIndicator({ session }: { session: string }) {
   // The model API connection dropped and Claude Code is retrying on its own. It takes
   // over the line because it EXPLAINS the pause: without it the turn just looks stuck,
   // and the usual "Running …" phrase would be a lie while nothing is actually running.
-  // Said as the API's, never as "the connection": on a remote conversation that is the
-  // ssh link's line above.
   const retry = sessionState?.retry ?? null;
   if (retry) {
-    const progress = retry.attempt && retry.max ? ` (${retry.attempt}/${retry.max})` : "";
     return (
       <div className={styles.activity + " cv-activity"} data-enter={enter}>
         <Ico name="refresh" className={"sm " + styles.retrySpin} />
-        <RollText text={`API connection lost — retrying${progress}`} className="cv-act-label" fluid />
+        <RollText text={retryText(retry)} className="cv-act-label" fluid />
         <LiveElapsed session={session} />
       </div>
     );

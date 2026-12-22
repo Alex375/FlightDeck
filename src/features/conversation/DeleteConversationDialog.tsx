@@ -18,6 +18,9 @@ import { convServerName, useConversationsStore, type Conversation } from "../../
 import { remoteStreamMarks } from "../../store/remoteStreams";
 import { taskStatusTone } from "../tosse/tosseModel";
 import type { DeleteReason } from "./deleteGuard";
+import { TaskExitDialog } from "../flightdeck/tasks/TaskExitDialog";
+import { isInProgress } from "../flightdeck/tasks/deckModel";
+import { useFlightDeckPrefs } from "../../store/flightDeckPrefs";
 import s from "./DeleteConversationDialog.module.css";
 
 export function DeleteConversationDialog({
@@ -64,6 +67,7 @@ export function DeleteConversationDialog({
   // no connection the row states the task instead of offering a panel that could only load
   // an error. Cheap — the status query is already mounted and cached app-wide.
   const tabEnabled = useDisplay((d) => d.tosseTasksView);
+  const tasksMode = useFlightDeckPrefs((p) => p.tasksMode);
   const { data: connection } = useTosseConnection(tabEnabled);
   const taskId = conv.tosseTaskId;
   const canOpenTask =
@@ -86,6 +90,29 @@ export function DeleteConversationDialog({
       {canOpenTask ? <Ico name="external" className={`sm ${s.go}`} /> : null}
     </>
   );
+
+  // A task IN PROGRESS is not closed by dropping its conversation: it leaves the deck for a
+  // reason, recorded in the CRM — postponed, blocked, done or deleted (or Claude is asked to
+  // do it). Needs a live CRM session to write; without one, the plain question below stands.
+  // With the Flight Deck tracking tasks, closing the conversation of a task in progress asks
+  // what happens to the TASK (the deck would otherwise reopen nothing and the task would sit
+  // « En cours » with no one on it). Deck switched off: the plain confirmation, as before.
+  if (reason !== "running" && isInProgress(status) && taskId && tasksMode && tabEnabled && connection?.connected === true) {
+    return (
+      <TaskExitDialog
+        title={`Close "${conv.name}"`}
+        task={{ id: taskId, title: conv.tosseTaskTitle ?? "A TOSSE task", status, projectName: null }}
+        convId={conv.id}
+        runLine={reason === "both" ? runLine : null}
+        onCancel={onCancel}
+        // The task left (or Claude was asked to take it off): the conversation goes now —
+        // except for the request to Claude, whose conversation has to stay to do it, and
+        // closes itself once the task has left « En cours ».
+        onExited={(action) => (action === "asked" ? onCancel() : onConfirm())}
+        onDeleteConversationOnly={onConfirm}
+      />
+    );
+  }
 
   return (
     <ConfirmDialog

@@ -1,0 +1,392 @@
+/* The "task leaves the deck" dialog — same scrim and panel language as ConfirmDialog, wider
+   because it carries four choices, a picker and a prompt. */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay-scrim);
+}
+
+.panel {
+  width: 540px;
+  max-width: 92vw;
+  max-height: 88vh;
+  overflow-y: auto;
+  background: var(--wf-panel);
+  border: 1px solid var(--wf-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+  padding: 20px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.iconBtn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.iconBtn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.runLine {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+/* The task, quoted as an object (the title is the CRM's words, not ours). */
+.task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--wf-line-2);
+  border-radius: var(--radius-sm);
+  background: var(--wf-panel-2);
+  min-width: 0;
+}
+.mark {
+  color: var(--wf-tosse-accent);
+  flex: 0 0 auto;
+}
+.taskTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.b_run {
+  color: var(--ts-run-tx);
+}
+.b_review {
+  color: var(--ts-review-tx);
+}
+.b_hold {
+  color: var(--ts-hold-tx);
+}
+.b_done {
+  color: var(--ts-done);
+}
+.b_todo {
+  color: var(--wf-tx-lo);
+}
+.b_backlog {
+  color: var(--ts-backlog);
+}
+.b_archived {
+  color: var(--ts-archived);
+}
+
+.lead {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background var(--transition-hover), border-color var(--transition-hover),
+    color var(--transition-hover);
+}
+.choice:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.choiceOn {
+  border-color: var(--wf-accent);
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.choiceDanger:hover:not(:disabled),
+.choiceDanger.choiceOn {
+  border-color: var(--error);
+  color: var(--error);
+}
+.choice:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hint {
+  color: var(--text-tertiary, var(--wf-tx-lo));
+  font-size: 12px;
+  margin-top: -4px;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preset {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--wf-panel-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.preset:hover:not(:disabled) {
+  border-color: var(--wf-accent);
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.rowEnd {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--wf-panel-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color-scheme: light dark;
+}
+.input:focus {
+  outline: none;
+  border-color: var(--wf-accent);
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid var(--wf-line-2);
+  border-radius: var(--radius-sm);
+}
+.result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--wf-line-2);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.result:last-child {
+  border-bottom: none;
+}
+.result:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.resultOn {
+  background: var(--bg-hover);
+  box-shadow: inset 3px 0 0 var(--wf-accent);
+}
+.resultTitle {
+  font-size: var(--fs-sm);
+}
+.resultMeta {
+  font-size: 11px;
+  color: var(--wf-tx-lo);
+}
+.empty {
+  padding: 10px;
+  font-size: 12px;
+  color: var(--wf-tx-lo);
+}
+
+.askBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--wf-line-2);
+}
+.askTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.ask {
+  resize: vertical;
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--wf-panel-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.ask:focus {
+  outline: none;
+  border-color: var(--wf-accent);
+}
+
+.error {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 12px;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.primary,
+.secondary,
+.danger,
+.ghost {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.primary:disabled,
+.secondary:disabled,
+.danger:disabled,
+.ghost:disabled,
+.link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.primary {
+  background: var(--wf-accent);
+  border-color: var(--wf-accent);
+  color: #fff;
+}
+.primary:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+.secondary {
+  background: var(--wf-panel-2);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.secondary:not(:disabled):hover {
+  background: var(--bg-hover);
+}
+.danger {
+  background: transparent;
+  border-color: var(--error);
+  color: var(--error);
+}
+.danger:not(:disabled):hover {
+  background: var(--error-bg);
+}
+.ghost {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+.ghost:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link:not(:disabled):hover {
+  color: var(--error);
+}

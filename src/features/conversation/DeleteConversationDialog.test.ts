@@ -18,6 +18,7 @@ import { useConversationsStore, type Conversation } from "../../store/conversati
 import { tosseStatusKey } from "../../ipc/useTosse";
 import { useEditorStore } from "../editor/editorStore";
 import { clearAllRemoteStreams, markRemoteStreamReplaced } from "../../store/remoteStreams";
+import { useFlightDeckPrefs } from "../../store/flightDeckPrefs";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -32,6 +33,9 @@ beforeEach(() => {
   // command behind it is not what these assertions are about.
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   setConnected(true);
+  // The plain confirmation is what these tests read; the Flight Deck's task-exit dialog
+  // (which replaces it for a task in progress while the deck tracks tasks) has its own block.
+  useFlightDeckPrefs.getState().set({ tasksMode: false });
 });
 
 function setConnected(connected: boolean) {
@@ -227,5 +231,35 @@ describe("DeleteConversationDialog — opening the task", () => {
     mount("linkedTask", linked, { onShowConversation: () => {} });
     expect(taskButton(title)).toBeNull();
     expect(dialog()?.textContent).toContain(title);
+  });
+});
+
+describe("DeleteConversationDialog — the Flight Deck tracks tasks", () => {
+  beforeEach(() => useFlightDeckPrefs.getState().set({ tasksMode: true }));
+  afterEach(() => useFlightDeckPrefs.getState().set({ tasksMode: true }));
+
+  const exitDialog = () => document.querySelector('[role="dialog"]');
+
+  // Closing the conversation of a task in progress asks what happens to the task instead of
+  // a bare "delete?": the deck would otherwise keep the task « En cours » with nobody on it.
+  it("asks what happens to a task in progress", () => {
+    mount("linkedTask", { ...linked, tosseTaskStatus: "En cours" });
+    const text = exitDialog()?.textContent ?? "";
+    expect(text).toContain("Fix the login bug");
+    for (const choice of ["Postpone", "Blocked by…", "Done", "Delete task", "Delete the conversation only"]) {
+      expect(text).toContain(choice);
+    }
+    expect(dialog()).toBeNull();
+  });
+
+  it("keeps the plain confirmation for a running conversation, a task not in progress, or the deck off", () => {
+    mount("running", { ...linked, tosseTaskStatus: "En cours" });
+    expect(dialog()).not.toBeNull();
+    mount("linkedTask", { ...linked, tosseTaskStatus: "À faire" });
+    expect(exitDialog()).toBeNull();
+    useFlightDeckPrefs.getState().set({ tasksMode: false });
+    mount("linkedTask", { ...linked, tosseTaskStatus: "En cours" });
+    expect(exitDialog()).toBeNull();
+    expect(dialog()).not.toBeNull();
   });
 });

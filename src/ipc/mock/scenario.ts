@@ -1793,7 +1793,8 @@ export class ScenarioDriver {
    * Acks are the CURRENT wire, verbatim: the 2.1.272+ URL shape, the `(Version N)` suffix, the
    * `Icon: "…"` line — and inputs carrying `icon` (a WORD) with NO `favicon`, which is what the
    * binary sends since 2026-09-15. The last publish still uses the legacy `favicon` emoji, so
-   * one run shows both halves of the wire resolving to a face side by side.
+   * one run shows both halves of the wire resolving to a face side by side. The fourth goes
+   * through the `claude-artifacts` MCP server, which replaces the built-in tool (2.1.351+).
    */
   startPageArtifacts() {
     this.reset();
@@ -1867,10 +1868,48 @@ export class ScenarioDriver {
           { type: "text", text: t3 },
           // The LEGACY field, on purpose: a conversation can hold both wires at once.
           publish("toolu_r3", "audit-report.html", { favicon: "📑", label: "responsive tables" }),
+          {
+            type: "tool_use",
+            id: "toolu_s1",
+            name: "mcp__claude-artifacts__publish_files",
+            input: { files: [{ as: "index.html", path: `${dir}/brief/index.html` }], title: "Morning brief", icon: "sun", label: "17 December" },
+          },
         ],
       }),
     );
     this.step(320, () => ack("toolu_r3", "audit-report.html", reportUrl, 3));
+    // The server's answer: a JSON block, then its note to Claude.
+    this.step(260, () =>
+      this.emit.item({
+        kind: "tool_result",
+        tool_use_id: "toolu_s1",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              contract: "0.0.0", icon: "Sun", own_file_count: 1, read: "owner", seq: 1,
+              slug: "0551063e-3a57-4762-83fc-ab3a5e9f557b", title: "Morning brief",
+              url: "https://claude.ai/artifact/1f5UryEwDfGqwc1Px6uYX4", version: "1797506836-cb3d",
+            }),
+          },
+          { type: "text", text: "When you tell the user, say you created or updated the artifact." },
+        ],
+        is_error: false,
+        parent_tool_use_id: null,
+      }),
+    );
+    // A warning of the CLI's own, as it reads on a resume under another account.
+    this.step(120, () =>
+      this.emit.item({
+        kind: "notice",
+        subtype: "cli_notice",
+        detail: {
+          level: "warning",
+          message:
+            "Claude can't use thinking from another organization\nClaude's earlier thinking was written while you were signed in to another organization, so Claude can't use it now.",
+        },
+      }),
+    );
     this.step(200, () =>
       this.emit.item({ kind: "turn_result", subtype: "success", is_error: false, result: null, api_error_status: null, total_cost_usd: 0.006, num_turns: 3, duration_ms: 4200, duration_api_ms: 3300, ttft_ms: 460, usage: demoTurnUsage(3) }),
     );

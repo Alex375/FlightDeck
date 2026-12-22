@@ -9338,7 +9338,7 @@ mod tests {
         });
         assert_eq!(model.as_deref(), Some("claude-fable-5-2"));
         let detail = notice_detail(&evs, "control_change").expect("the confirmed switch is announced");
-        assert_eq!(detail["from"], json!("Opus 5.5"));
+        assert_eq!(detail["from"], json!("Opus 5.6"));
         assert_eq!(detail["to"], json!("Fable 5.2"));
     }
 

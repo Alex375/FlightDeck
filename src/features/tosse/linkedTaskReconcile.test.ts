@@ -17,6 +17,7 @@ function task(id: string, status = "En cours"): TosseTask {
     priority: "Moyenne",
     kind: "Code",
     assignedTo: "Alexandre",
+    assignees: ["Alexandre"],
     dueDate: null,
     notes: null,
     subtaskCount: 0,

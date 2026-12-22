@@ -9,6 +9,15 @@ that section and uses it as the GitHub release description, which the app displa
 as-is. The install instructions block (after the `<!-- gh-only -->` marker) is added
 by `release.yml` and stays **only** on the GitHub page — it does not appear in the app.
 
+## v2.26.0
+
+- **Flight Deck follows your TOSSE tasks**: each task in progress gets its own card with its conversation, and the tasks about to start are listed below. The conversation opens with a short briefing when a task starts, and closes once the task is done, postponed or blocked. Settings → Flight Deck to turn either off, or to go back to one card per conversation. Without a TOSSE connection, nothing changes.
+- **Opus 5.6 and Sonnet 5.6**: they are now the default Opus and Sonnet (Claude Code 2.1.354 or later). Opus 5.5 and Sonnet 5.5 stay available in Settings → Display → Models.
+- **Artifacts show up again**: pages published with a recent Claude Code get their card, their chip and their place in the side panel.
+- **Clearer waits and warnings**: a lost connection, an overloaded API or a usage limit now says what is happening and when Claude continues, and Claude Code's own warnings appear in the thread.
+- **Code Mode**: remote control now works in it, and the app says so when a conversation isn't running in Code Mode after all.
+- **macOS Keychain**: after this version, updates no longer ask for your Keychain password. This update may still ask once.
+
 ## v2.25.0
 
 - **New Extensions screen**: MCP servers and connectors, skills, sub-agents and plugins now live in one place — the same screen from a conversation, a repository or Settings, with each item's details alongside.

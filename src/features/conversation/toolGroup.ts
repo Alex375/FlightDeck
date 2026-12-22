@@ -22,7 +22,7 @@ import {
 import { basename, toolMeta } from "./toolMeta";
 import { diffCounts, lineDiff } from "./lineDiff";
 import { isAgentMessagingTool } from "./agentMessage";
-import { isArtifactPublish } from "./artifacts";
+import { artifactPublishCall } from "./artifacts";
 import { SUBAGENT_HANDBACK_TOOL } from "./handback";
 import { isTosseMcpTool, isTosseWriteTool, tosseReadCount, tosseStepLabel } from "./tosseTool";
 import {
@@ -266,9 +266,11 @@ export function groupBlocks(
       // cross-conversation `url`-updates and uploads assets, none of which is a local deliverable
       // — those fall through to the normal run/step path so their result is shown like any other
       // tool. The predicate is shared with `selectArtifacts` so the two surfaces never disagree.
-      if (b.name === "Artifact" && isArtifactPublish(b.input)) {
+      // The step carries the publish as the built-in tool spells it, whichever tool made it.
+      const publish = artifactPublishCall(b.name, b.input);
+      if (publish) {
         run = null;
-        out.push({ kind: "artifact", key: `art-${i}`, step: { id: b.id, name: b.name, input: b.input } });
+        out.push({ kind: "artifact", key: `art-${i}`, step: { id: b.id, name: b.name, input: publish.input } });
         return;
       }
       // A message to another conversation (or a conversation created with its first message)

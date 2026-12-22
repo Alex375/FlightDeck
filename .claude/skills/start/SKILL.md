@@ -73,5 +73,5 @@ Quand la tâche est terminée (code écrit, vérifié), **n'enchaîne sur rien a
 - Résoudre/créer la tâche, lire les contextes, la passer « En cours » (→ `/pickup`, en amont)
 - Builder ou lancer l'app (→ `/build-app`)
 - Fusionner sur `dev` ou nettoyer le worktree (→ `/land`)
-- Passer la tâche en Review (→ `/done`, déclenché par `/land`)
+- Clôturer la tâche : résumé + contexte (→ `/done`, déclenché par `/land` — la tâche reste « En cours » jusqu'à validation humaine)
 - Pousser quoi que ce soit

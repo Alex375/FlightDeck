@@ -784,6 +784,42 @@ async tosseSetTaskStatus(taskId: string, status: string) : Promise<Result<null, 
 }
 },
 /**
+ * Postpone a task: move it to `status` (« À faire ») with a new start date-time, in ONE
+ * write — the Flight Deck's « Postpone », always a human's click.
+ */
+async tosseRescheduleTask(taskId: string, status: string, dueDate: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tosse_reschedule_task", { taskId, status, dueDate }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Record that a task is blocked by another one — the Flight Deck's « Blocked by… », a
+ * human picking the blocker. The caller moves the task back to « À faire » itself.
+ */
+async tosseAddTaskBlocker(taskId: string, blockerId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tosse_add_task_blocker", { taskId, blockerId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete (archive) a task with its subtasks — the Flight Deck's « Delete task », a human's
+ * click in its exit dialog. Nothing in the agent surface calls it.
+ */
+async tosseArchiveTask(taskId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("tosse_archive_task", { taskId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Reassign a task (Alexandre / Armand / Les deux) — a human picking a person in the
  * conversation side panel's task card. Nothing in the agent surface calls it.
  */
@@ -3039,6 +3075,19 @@ async rotateRemoteMacToken() : Promise<Result<RemoteStatus, string>> {
 async resetRemoteSecrets() : Promise<Result<RemoteStatus, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reset_remote_secrets") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Called by the updater once the new version is installed and before it relaunches: give it
+ * the remote-access keychain key, so macOS does not ask for the keychain password at its
+ * first launch (`secret_vault::hand_over`). An error costs that one prompt, nothing else.
+ */
+async handOverKeychainKey() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("hand_over_keychain_key") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -6893,7 +6942,25 @@ max: number | null;
 /**
  * Short human reason ("Connection error."), when one is available.
  */
-reason: string | null }
+reason: string | null; 
+/**
+ * What went wrong, as the CLI classes it (`overloaded`, `rate_limit`, `server_error`,
+ * `unknown`…). `None` from an older CLI.
+ */
+error?: string | null; 
+/**
+ * The HTTP status the API answered with; `None` when nothing answered at all.
+ */
+status?: number | null; 
+/**
+ * Set when the wait is for the account's usage limit to reset: when that is (unix
+ * seconds).
+ */
+limit_resets_at?: number | null; 
+/**
+ * Which limit (`five_hour`, `seven_day`…), when the API named it.
+ */
+limit?: string | null }
 /**
  * One `revoke_phone_on_machine` outcome, as Settings reads it back
  * (`ipc::commands::phone_revocation_status`) — the revoke-side counterpart of
@@ -7590,9 +7657,10 @@ bypass_available?: boolean | null;
 /**
  * Whether this process runs in Code Mode (the CLI's experimental mode where the model
  * writes JavaScript that calls its tools; see `transport::SpawnConfig::code_mode`). Set
- * at spawn, never changed by the wire: the CLI says nothing about it on stdout (no
- * `REPL` in `system/init.tools`, the script's inner calls stream as plain tool calls
- * with `toolu_cc_` ids). Lets the UI say so, and refuse Remote Control (the CLI does).
+ * at spawn, and taken back when the CLI says it runs the ordinary tools instead (a
+ * `code-mode-opt-in` notification). Nothing on stdout confirms it (no `REPL` in
+ * `system/init.tools`, the script's inner calls stream as plain tool calls with
+ * `toolu_cc_` ids). Lets the UI say so.
  */
 code_mode?: boolean; 
 /**
@@ -8008,9 +8076,9 @@ autoBackgroundTasks?: boolean;
 /**
  * Start a NEW conversation in Code Mode (Settings → Claude Code → Behavior, experimental).
  * Only a local Claude spawn without `resume` reads it: a resumed session keeps whatever
- * mode it was started in (its transcript says — see `history::transcript_started_in_code_mode`),
- * since the CLI resumes a Code Mode session only in Code Mode, and ignores the switch for
- * one that was not.
+ * mode its transcript says (see `history::transcript_runs_in_code_mode`): resumed without
+ * it, a Code Mode session leaves it for good, and the CLI ignores the switch for one that
+ * was not in it.
  */
 codeMode?: boolean; 
 /**
@@ -8608,7 +8676,19 @@ status: string; priority: string | null;
  * The CRM's `type` field (`"Code"`, `"Admin"`…). Renamed because `type` is a Rust
  * keyword; the wire name is handled by the parser, not by serde.
  */
-kind: string | null; assignedTo: string | null; dueDate: string | null; notes: string | null; subtaskCount: number; subtaskDone: number }
+kind: string | null; assignedTo: string | null; 
+/**
+ * Who the task is assigned to, by display name (`assignees[].name`) — what the Flight
+ * Deck reads to keep the tasks of the person signed in. Empty for an unassigned task,
+ * and for a payload that predates multi-assignment (then only `assigned_to` speaks).
+ */
+assignees: string[]; 
+/**
+ * When work on the task STARTS (« à traiter à partir du »), as the CRM sends it: an ISO
+ * date-time. A legacy date-only value comes back at 00:00 UTC. Not a deadline any more —
+ * the CRM moves a task to « En cours » on its own once this moment has passed.
+ */
+dueDate: string | null; notes: string | null; subtaskCount: number; subtaskDone: number }
 /**
  * Everything the detail panel shows for one task (`GET /api/v1/tasks/:id`).
  */

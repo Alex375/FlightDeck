@@ -54,6 +54,7 @@ export function StreamCard({
   machineId,
   now,
   onOpen,
+  sortable = true,
 }: {
   conv: Conversation;
   repoPath: string;
@@ -61,6 +62,9 @@ export function StreamCard({
   machineId: string | null | undefined;
   now: number;
   onOpen: (id: string) => void;
+  /** Part of a reorderable lane (the conversation deck). Off where the card sits inside
+   *  something else — a task card on the task deck — and must not be dragged out of it. */
+  sortable?: boolean;
 }) {
   const status = useAgentStatus(conv.id);
   const dot = agentStatusToDot(status);
@@ -108,6 +112,7 @@ export function StreamCard({
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: conv.id,
     data: { kind: "conv", repoId: conv.repoId } satisfies DragData,
+    disabled: !sortable,
   });
   const dragStyle = {
     transform: CSS.Transform.toString(transform),
@@ -150,7 +155,7 @@ export function StreamCard({
     <div
       ref={setNodeRef}
       style={dragStyle}
-      className={cls + " cv-draggable"}
+      className={cls + (sortable ? " cv-draggable" : "")}
       data-rail={rail ?? undefined}
       // How the reply modal finds this card again when it closes, to shrink back into it —
       // by then the deck may have reordered or scrolled, so the box captured at open time
@@ -161,8 +166,8 @@ export function StreamCard({
       {...dropZoneAttrs(conv.id, "card")}
       data-drop-over={dropOver || undefined}
       onClick={onCardClick}
-      onClickCapture={guardReorderClick}
-      {...listeners}
+      onClickCapture={sortable ? guardReorderClick : undefined}
+      {...(sortable ? listeners : {})}
     >
       <div className="ag-card-h">
         <Dot s={dot} pulse ring={backgroundCount(status) > 0} />

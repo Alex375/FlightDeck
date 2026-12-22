@@ -26,8 +26,10 @@ import {
   type PickupSupport,
 } from "./taskPrompts";
 
-/** Which button was pressed. See `taskLaunch` for what each one means. */
-export type LaunchMode = "pickup" | "discuss";
+/** Which button was pressed. See `taskLaunch` for what each one means. `deck` is the
+ *  Flight Deck opening a task's conversation (automatically when the task lands « En
+ *  cours », or from its card): it sends the opening prompt — a briefing, not the work. */
+export type LaunchMode = "pickup" | "discuss" | "deck";
 
 /**
  * Whether a successful launch should hand the WINDOW over to the new conversation.
@@ -43,6 +45,9 @@ export type LaunchMode = "pickup" | "discuss";
  * "does the window move".
  */
 export function launchFocusesConversation(mode: LaunchMode, startStaysOnTasks: boolean): boolean {
+  // The deck shows the conversation on the task's own card: opening one never moves the
+  // window (an automatic open must not yank the user out of what they are reading).
+  if (mode === "deck") return false;
   return mode !== "pickup" || !startStaysOnTasks;
 }
 
@@ -57,6 +62,9 @@ export interface LaunchRequest {
   question?: string;
   /** "Start" only: an extra instruction for THIS run, typed in the button's drop-down. */
   extra?: string;
+  /** "deck" only: the opening prompt, already rendered for this task (see
+   *  `renderOpeningPrompt`). */
+  opening?: string;
   /** The provider plugin the caller ALREADY scanned for this folder (`null` = it looked
    *  and found none). Omit when the caller has not looked, and the launch scans itself.
    *  The dialog scans before the button is pressed, so passing its answer here is what
@@ -144,7 +152,9 @@ export async function launchTaskConversation(req: LaunchRequest): Promise<Launch
         ? ASSUMED_PICKUP
         : null;
   const text =
-    req.mode === "discuss"
+    req.mode === "deck"
+      ? (req.opening ?? discussPrompt(req.task, ""))
+      : req.mode === "discuss"
       ? discussPrompt(req.task, req.question ?? "")
       : name
         ? pickupCommand(req.task.id, name, req.extra)

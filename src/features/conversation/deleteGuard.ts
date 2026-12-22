@@ -16,8 +16,9 @@ import type { RemoteStreamMark } from "../../store/remoteStreams";
 /**
  * The TOSSE statuses that make a linked conversation worth a question.
  *
- * "En cours" and "Review" are the two states where a task is LIVE — being worked on, or
- * waiting to be read. A task in « À faire », « Backlog » or « Fait » is not: deleting its
+ * "En cours" is the state where a task is LIVE — being worked on, or waiting for a human
+ * to validate it. « Review » is kept for a CRM not yet migrated off it (the status was
+ * retired in 2026-12; it meant the same). A task in « À faire », « Backlog » or « Fait » is not: deleting its
  * conversation loses nothing anyone is waiting on, and asking there would train the user
  * to click through the dialog without reading it.
  */

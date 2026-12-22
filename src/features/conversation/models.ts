@@ -61,7 +61,8 @@ const NO_EFFORT: readonly ModelCap[] = []; // no effort control at all
 /**
  * Every Claude model the CLI knows, transcribed from the model registry BAKED INTO the
  * binary (2.1.321 — a plain `{id,family,display_name,capabilities,default_effort,…}`
- * array). That registry is the authority for two things we used to guess at:
+ * array; since ~2.1.340 the binary is compiled ahead of time and no longer readable, so the
+ * 5.6 rows come from a live `list_models` on 2.1.354). That registry is the authority for two things we used to guess at:
  *   • the effort ladder (`caps`) — which is how we learn that Opus 4.6 and Sonnet 4.6
  *     take `max` but NOT `xhigh`, and that everything at 4.5 and below has no effort
  *     control whatsoever. A family-name heuristic could never get that right.
@@ -92,7 +93,8 @@ export const CLAUDE_MODELS: ModelOption[] = [
   { label: "Fable 5.2", value: "fable", modelId: "claude-fable-5-2", minCli: "2.1.321", family: "fable", backend: "claude", caps: FULL, provider: "Anthropic" },
   { label: "Fable 5.1", value: "claude-fable-5-1", family: "fable", backend: "claude", caps: FULL, provider: "Anthropic" },
   { label: "Fable 5", value: "claude-fable-5", family: "fable", backend: "claude", caps: FULL, provider: "Anthropic" },
-  { label: "Opus 5.5", value: "opus", modelId: "claude-opus-5-5", minCli: "2.1.280", family: "opus", backend: "claude", caps: FULL, provider: "Anthropic" },
+  { label: "Opus 5.6", value: "opus", modelId: "claude-opus-5-6", minCli: "2.1.354", family: "opus", backend: "claude", caps: FULL, provider: "Anthropic" },
+  { label: "Opus 5.5", value: "claude-opus-5-5", family: "opus", backend: "claude", caps: FULL, provider: "Anthropic" },
   { label: "Opus 5", value: "claude-opus-5", family: "opus", backend: "claude", caps: FULL, provider: "Anthropic" },
   // Verified live: a turn spawned with `--model claude-opus-4-8` reports
   // `claude-opus-4-8` in its modelUsage — a pinned full name is honoured as such.
@@ -102,7 +104,8 @@ export const CLAUDE_MODELS: ModelOption[] = [
   { label: "Opus 4.5", value: "claude-opus-4-5", family: "opus", backend: "claude", caps: NO_EFFORT, provider: "Anthropic" },
   { label: "Opus 4.1", value: "claude-opus-4-1", family: "opus", backend: "claude", caps: NO_EFFORT, provider: "Anthropic" },
   { label: "Opus 4", value: "claude-opus-4-0", family: "opus", backend: "claude", caps: NO_EFFORT, provider: "Anthropic" },
-  { label: "Sonnet 5.5", value: "sonnet", modelId: "claude-sonnet-5-5", minCli: "2.1.284", family: "sonnet", backend: "claude", caps: FULL, provider: "Anthropic" },
+  { label: "Sonnet 5.6", value: "sonnet", modelId: "claude-sonnet-5-6", minCli: "2.1.354", family: "sonnet", backend: "claude", caps: FULL, provider: "Anthropic" },
+  { label: "Sonnet 5.5", value: "claude-sonnet-5-5", family: "sonnet", backend: "claude", caps: FULL, provider: "Anthropic" },
   { label: "Sonnet 5", value: "claude-sonnet-5", family: "sonnet", backend: "claude", caps: FULL, provider: "Anthropic" },
   { label: "Sonnet 4.6", value: "claude-sonnet-4-6", family: "sonnet", backend: "claude", caps: NO_XHIGH, provider: "Anthropic" },
   { label: "Sonnet 4.5", value: "claude-sonnet-4-5", family: "sonnet", backend: "claude", caps: NO_EFFORT, provider: "Anthropic" },
@@ -217,7 +220,7 @@ export function codexFactoryHidden(models: readonly Pick<ModelOption, "value">[]
 
 /**
  * What the picker hides on a fresh install. Claude: all but the NEWEST model of each
- * family — today Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5 are shown — and never Mythos.
+ * family — today Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5 are shown — and never Mythos.
  * Codex: all but the newest of each line (codexFactoryHidden), re-applied to the live list
  * when it loads. Derived, not listed, so a model added at the top of its family replaces
  * its predecessor in the factory picker with no other edit. Everything else starts in

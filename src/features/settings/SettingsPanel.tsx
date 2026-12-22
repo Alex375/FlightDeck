@@ -60,6 +60,7 @@ import { useClaudeAccount } from "../../ipc/useAccounts";
 import { commands } from "../../ipc/client";
 import { AccountsSection } from "./AccountsSection";
 import { TosseSection } from "./TosseSection";
+import { FlightDeckSection } from "./FlightDeckSection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import {
   AgentControlGroup,
@@ -93,6 +94,9 @@ const TABS: Array<{
   // tab: General → Accounts signs the AGENTS in to their model providers, this signs YOU
   // in to the CRM.
   { id: "tosse", label: "TOSSE", icon: "list", mark: <TosseCrmMark className="sm" /> },
+  // The deck that follows TOSSE tasks: its switches and the prompt each task's
+  // conversation opens with (which agents can also change).
+  { id: "flightdeck", label: "Flight Deck", icon: "grid" },
   // Everything the app SHOWS, behind this tab's sub-tabs: the app's look and motion, the
   // thread (Markdown included), timings, the composer bar, the model picker, and the
   // manual order of conversations and cards. Was a General sub-tab plus two top-level
@@ -437,6 +441,8 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             )}
 
             {!searching && section === "tosse" && <TosseSection />}
+
+            {!searching && section === "flightdeck" && <FlightDeckSection />}
 
             {!searching && section === "display" && (
               <div>
@@ -1702,11 +1708,11 @@ function CodeModePrefs() {
           <>
             Claude writes <strong>JavaScript that makes several tool calls in one step</strong>{" "}
             (search, filter, edit, run the tests) instead of one call at a time. You still see each
-            call and approve it as usual. A conversation keeps the mode it started in for its whole
-            life, so this only affects conversations started afterwards, on this Mac. Needs Opus,
-            Sonnet or Haiku 5.5, or Fable 5.2. In Code Mode there is{" "}
-            <strong>no remote control and no Artifact tool</strong>, and Claude Code may change or
-            remove the mode in any release. <strong>Off by default.</strong>
+            call and approve it as usual. A conversation keeps the mode it started in here, so this
+            only affects conversations started afterwards, on this Mac. Needs Opus,
+            Sonnet or Haiku 5.5, Fable 5.2, or a later model. In Code Mode{" "}
+            <strong>Claude can't publish artifacts</strong>, and Claude Code may change or remove
+            the mode in any release. <strong>Off by default.</strong>
             {unsupported ? ` Needs Claude Code ${CODE_MODE_MIN_CLI} or later; this Mac runs ${installedCli}.` : null}
           </>
         }

@@ -307,9 +307,9 @@ pub struct SpawnFlags {
     pub auto_background_tasks: bool,
     /// Start a NEW conversation in Code Mode (Settings → Claude Code → Behavior, experimental).
     /// Only a local Claude spawn without `resume` reads it: a resumed session keeps whatever
-    /// mode it was started in (its transcript says — see `history::transcript_started_in_code_mode`),
-    /// since the CLI resumes a Code Mode session only in Code Mode, and ignores the switch for
-    /// one that was not.
+    /// mode its transcript says (see `history::transcript_runs_in_code_mode`): resumed without
+    /// it, a Code Mode session leaves it for good, and the CLI ignores the switch for one that
+    /// was not in it.
     #[serde(default)]
     pub code_mode: bool,
     /// Advertise the in-process "flightdeck" MCP server to this session (Settings →
@@ -518,14 +518,14 @@ pub async fn spawn_session(
     cfg.allow_bypass_permissions = allow_bypass_permissions;
     cfg.deny_instead_of_prompting = deny_instead_of_prompting;
     cfg.auto_background_tasks = auto_background_tasks;
-    // Code Mode is fixed by the session's FIRST run: a resume follows its transcript (the CLI
-    // refuses to resume a Code Mode session without it), a new session follows the switch.
+    // Code Mode is fixed by the session's FIRST run: a resume follows its transcript (without
+    // it, the CLI moves a Code Mode session to the ordinary tools), a new session the switch.
     // Local Claude only — a server's daemon launches `claude` in a way that refuses it, and
     // Codex has no such mode.
     cfg.code_mode = matches!(backend, Backend::Claude)
         && remote_machine.is_none()
         && match cfg.resume.as_deref() {
-            Some(session_id) => crate::supervisor::history::transcript_started_in_code_mode(session_id),
+            Some(session_id) => crate::supervisor::history::transcript_runs_in_code_mode(session_id),
             None => code_mode,
         };
     // Held from resolving the account slot until the session is REGISTERED below, so a
@@ -2181,6 +2181,36 @@ pub async fn tosse_task_detail(task_id: String) -> Result<crate::tosse::TosseTas
 #[specta::specta]
 pub async fn tosse_set_task_status(task_id: String, status: String) -> Result<(), String> {
     crate::tosse::set_task_status(&task_id, &status)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Postpone a task: move it to `status` (« À faire ») with a new start date-time, in ONE
+/// write — the Flight Deck's « Postpone », always a human's click.
+#[tauri::command]
+#[specta::specta]
+pub async fn tosse_reschedule_task(task_id: String, status: String, due_date: String) -> Result<(), String> {
+    crate::tosse::reschedule_task(&task_id, &status, &due_date)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Record that a task is blocked by another one — the Flight Deck's « Blocked by… », a
+/// human picking the blocker. The caller moves the task back to « À faire » itself.
+#[tauri::command]
+#[specta::specta]
+pub async fn tosse_add_task_blocker(task_id: String, blocker_id: String) -> Result<(), String> {
+    crate::tosse::add_task_blocker(&task_id, &blocker_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Delete (archive) a task with its subtasks — the Flight Deck's « Delete task », a human's
+/// click in its exit dialog. Nothing in the agent surface calls it.
+#[tauri::command]
+#[specta::specta]
+pub async fn tosse_archive_task(task_id: String) -> Result<(), String> {
+    crate::tosse::archive_task(&task_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -8811,6 +8841,23 @@ pub async fn reset_remote_secrets(app: tauri::AppHandle) -> Result<crate::appmcp
     hub.apply_remote(cfg).await;
     crate::ipc::remote_devices::spawn_device_sync(&app);
     Ok(hub.remote_status())
+}
+
+/// Called by the updater once the new version is installed and before it relaunches: give it
+/// the remote-access keychain key, so macOS does not ask for the keychain password at its
+/// first launch (`secret_vault::hand_over`). An error costs that one prompt, nothing else.
+#[tauri::command]
+#[specta::specta]
+pub async fn hand_over_keychain_key(app: tauri::AppHandle) -> Result<(), String> {
+    let Some(key) = app.state::<Store>().vault_data_key() else {
+        return Ok(());
+    };
+    let identifier = app.config().identifier.clone();
+    // The path the relaunch itself starts.
+    let binary = tauri::process::current_binary(&app.env()).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || crate::secret_vault::hand_over(&binary, &identifier, &key))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Why `set_remote` refuses to regenerate the legacy pairing.

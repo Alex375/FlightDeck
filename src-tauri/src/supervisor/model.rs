@@ -43,9 +43,10 @@ pub struct SessionStatePayload {
     pub bypass_available: Option<bool>,
     /// Whether this process runs in Code Mode (the CLI's experimental mode where the model
     /// writes JavaScript that calls its tools; see `transport::SpawnConfig::code_mode`). Set
-    /// at spawn, never changed by the wire: the CLI says nothing about it on stdout (no
-    /// `REPL` in `system/init.tools`, the script's inner calls stream as plain tool calls
-    /// with `toolu_cc_` ids). Lets the UI say so, and refuse Remote Control (the CLI does).
+    /// at spawn, and taken back when the CLI says it runs the ordinary tools instead (a
+    /// `code-mode-opt-in` notification). Nothing on stdout confirms it (no `REPL` in
+    /// `system/init.tools`, the script's inner calls stream as plain tool calls with
+    /// `toolu_cc_` ids). Lets the UI say so.
     #[serde(default)]
     pub code_mode: bool,
     /// The output style the RUNNING binary is using right now (from `system/init`,
@@ -873,6 +874,20 @@ pub struct RetryState {
     pub max: Option<u32>,
     /// Short human reason ("Connection error."), when one is available.
     pub reason: Option<String>,
+    /// What went wrong, as the CLI classes it (`overloaded`, `rate_limit`, `server_error`,
+    /// `unknown`…). `None` from an older CLI.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The HTTP status the API answered with; `None` when nothing answered at all.
+    #[serde(default)]
+    pub status: Option<u32>,
+    /// Set when the wait is for the account's usage limit to reset: when that is (unix
+    /// seconds).
+    #[serde(default)]
+    pub limit_resets_at: Option<u32>,
+    /// Which limit (`five_hour`, `seven_day`…), when the API named it.
+    #[serde(default)]
+    pub limit: Option<String>,
 }
 
 /// Which side of its first attach a remote link that is down is on — see

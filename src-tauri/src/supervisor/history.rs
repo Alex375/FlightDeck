@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use specta::Type;
 
 use super::assembler::{
-    context_used_from_usage, normalize_blocks, refusal_fallback_notice, retraction_key, session_usage_from_model_usage,
+    cli_notice, context_used_from_usage, normalize_blocks, refusal_fallback_notice, retraction_key, session_usage_from_model_usage,
     token_usage_from,
 };
 use super::model::{CompactInfo, ContextFill, ConversationItem, GoalState, SessionUsage};
@@ -185,14 +185,14 @@ pub fn load_history(session_id: &str) -> Vec<ConversationItem> {
     }
 }
 
-/// Whether `session_id`'s transcript (on THIS Mac) is a session started in Code Mode — one
-/// the CLI resumes ONLY in Code Mode ("Failed to resume session: This session was started in
-/// Code Mode…", exit 1, verified on 2.1.332). The CLI writes `{"type":"repl-mode",
-/// "replMode":true}` as the FIRST line of each run of such a session (and none at all for an
-/// ordinary one), so a short scan of the head settles it. `false` when the transcript cannot
-/// be found or read: an ordinary spawn is the safe default (the CLI's own refusal then names
-/// the cause on stderr).
-pub fn transcript_started_in_code_mode(session_id: &str) -> bool {
+/// Whether `session_id`'s transcript (on THIS Mac) is a session that runs in Code Mode, and so
+/// must be resumed in it. The CLI writes `{"type":"repl-mode","replMode":true}` as the FIRST
+/// line of each run of such a session, and none at all for an ordinary one. Resumed without
+/// Code Mode (a terminal, say), the session moves to the ordinary tools FOR GOOD — its marker
+/// then reads `"left":true`, and asking for Code Mode again is ignored (verified on 2.1.354; an
+/// older CLI refused such a resume, exit 1). `false` when the transcript cannot be found or
+/// read: an ordinary spawn is the safe default.
+pub fn transcript_runs_in_code_mode(session_id: &str) -> bool {
     claude_config_dir()
         .and_then(|config| find_transcript(&config, session_id))
         .is_some_and(|path| code_mode_marker_in(&path))
@@ -202,27 +202,38 @@ pub fn transcript_started_in_code_mode(session_id: &str) -> bool {
 /// line of a run, so a session's opening lines are enough.
 const CODE_MODE_SCAN_LINES: usize = 64;
 
-/// The testable core of [`transcript_started_in_code_mode`]: the first `repl-mode` line within
-/// the head decides. A substring pre-filter keeps the scan to one parse.
+/// The testable core of [`transcript_runs_in_code_mode`]: a `repl-mode` line within the head
+/// says the session started in Code Mode, and only then is the rest read for the line that says
+/// it left. A substring pre-filter keeps the parsing to those few lines.
 fn code_mode_marker_in(path: &Path) -> bool {
-    use std::io::BufRead;
     let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
-    for line in std::io::BufReader::new(file).lines().take(CODE_MODE_SCAN_LINES) {
-        let Ok(line) = line else {
+    let mut started = false;
+    for (i, line) in std::io::BufReader::new(file).split(b'\n').enumerate() {
+        if !started && i >= CODE_MODE_SCAN_LINES {
             return false;
+        }
+        let Ok(line) = line else {
+            return started;
         };
+        let line = String::from_utf8_lossy(&line);
         if !line.contains("\"repl-mode\"") {
             continue;
         }
-        return serde_json::from_str::<Value>(&line)
+        let Some(marker) = serde_json::from_str::<Value>(&line)
             .ok()
             .filter(|v| v.get("type").and_then(Value::as_str) == Some("repl-mode"))
-            .and_then(|v| v.get("replMode").and_then(Value::as_bool))
-            .unwrap_or(false);
+        else {
+            continue;
+        };
+        let is = |key: &str| marker.get(key).and_then(Value::as_bool) == Some(true);
+        if is("left") || !is("replMode") {
+            return false;
+        }
+        started = true;
     }
-    false
+    started
 }
 
 /// The mtime (Unix ms) of `session_id`'s transcript file, or `None` if it can't
@@ -940,6 +951,14 @@ pub(crate) fn parse_transcript_str(
                     text("fallbackModel"),
                     text("uuid"),
                 ));
+            }
+            // A warning the CLI addressed to the user, as the live thread shows it.
+            Some("system")
+                if entry.get("subtype").and_then(Value::as_str) == Some("informational")
+                    && entry.get("toolUseID").is_none() =>
+            {
+                let text = |key: &str| entry.get(key).and_then(Value::as_str);
+                items.extend(cli_notice(text("content"), text("level"), text("uuid")));
             }
             // mode / other system lines / file-history-snapshot / summary / … —
             // bookkeeping the UI does not render.
@@ -2369,6 +2388,16 @@ mod tests {
             ],
         );
         let switched_off = write("off.jsonl", &[r#"{"type":"repl-mode","replMode":false}"#]);
+        // Resumed without Code Mode (2.1.354): the head still says it started in it.
+        let left = write(
+            "left.jsonl",
+            &[
+                r#"{"type":"repl-mode","replMode":true,"sessionId":"97b99a19-a35d-425f-b009-05e6c122f509"}"#,
+                r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"what is \"repl-mode\"?"}}"#,
+                r#"{"type":"repl-mode","replMode":true,"left":true,"sessionId":"97b99a19-a35d-425f-b009-05e6c122f509"}"#,
+            ],
+        );
+        assert!(!code_mode_marker_in(&left), "left Code Mode for good");
         let results =
             (code_mode_marker_in(&code_mode), code_mode_marker_in(&ordinary), code_mode_marker_in(&switched_off));
         let missing = code_mode_marker_in(&base.join("nope.jsonl"));

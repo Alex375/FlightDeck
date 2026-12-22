@@ -232,7 +232,20 @@ function projectCard(project: TosseTaskProject, tasks: TosseTask[]): TosseProjec
  * hasn't started. `Backlog`/`En attente`/`Fait` are absent from the briefing payload
  * altogether, so they only appear here if the endpoint ever starts sending them.
  */
-export const STATUS_ORDER = ["En cours", "Review", "À faire", "En attente", "Backlog"] as const;
+export const STATUS_ORDER = ["En cours", "À faire", "En attente", "Backlog"] as const;
+
+/**
+ * « Review » is gone from the CRM (2026-12): a task is in progress until a human marks it
+ * done. A task still carrying it — the CRM not yet migrated, or a cached payload — is read
+ * as « En cours » wherever the view GROUPS or OFFERS moves; its own chip still shows the
+ * value the CRM sent.
+ */
+export const LEGACY_REVIEW = "Review";
+
+/** The status a task is grouped and acted on under — « Review » folds into « En cours ». */
+export function boardStatus(status: string): string {
+  return status === LEGACY_REVIEW ? "En cours" : status;
+}
 
 /**
  * Semantic tone per status.
@@ -309,13 +322,12 @@ export function taskStatusTone(status: string | null | undefined): StatusTone {
 }
 
 /**
- * What a status section is CALLED on a project card.
+ * What a status section is CALLED on a project card, when it differs from the value.
  *
- * The CRM's Briefing renames exactly one: « Review » reads « En revue » as a section
- * heading, while the status VALUE stays « Review » everywhere it is written or picked
- * (the status menu, the detail chip). We carry both, as it does.
+ * Empty since « Review » (headed « En revue ») left the CRM; kept as the one place a
+ * heading would be renamed.
  */
-export const SECTION_LABELS: Record<string, string> = { Review: "En revue" };
+export const SECTION_LABELS: Record<string, string> = {};
 
 export function sectionLabel(status: string): string {
   return SECTION_LABELS[status] ?? status;
@@ -365,12 +377,12 @@ export function statusSections(tasks: TosseTask[]): StatusSection[] {
   const known = new Set<string>(STATUS_ORDER);
   const sections: StatusSection[] = [];
   for (const status of STATUS_ORDER) {
-    const inStatus = tasks.filter((t) => t.status === status);
+    const inStatus = tasks.filter((t) => boardStatus(t.status) === status);
     if (inStatus.length > 0) {
       sections.push({ status, tasks: sortTasks(inStatus) });
     }
   }
-  const rest = tasks.filter((t) => !known.has(t.status));
+  const rest = tasks.filter((t) => !known.has(boardStatus(t.status)));
   for (const status of dedupe(rest.map((t) => t.status))) {
     sections.push({ status, tasks: sortTasks(rest.filter((t) => t.status === status)) });
   }
@@ -627,9 +639,10 @@ export function projectActions(status: string | null): ProjectAction[] {
 /**
  * The one status move a task row offers as a BUTTON, or null when it offers none.
  *
- * Deliberately a single case — `Review` → `Fait` — and not the per-status ladder
- * {@link projectActions} draws for a project. Closing a task you have just reviewed is the
- * move that was worth a click of its own: everything else already has a natural home (the
+ * Deliberately a single case — « En cours » → `Fait` — and not the per-status ladder
+ * {@link projectActions} draws for a project. Since « Review » left the CRM (2026-12), a task
+ * stays « En cours » until a human validates it, so closing an in-progress task is the
+ * move that was worth a click of its own (it was « Review » → `Fait` before): everything else already has a natural home (the
  * `/pickup` skill starts a task, and the CRM, not this app, is what writes « En cours »),
  * and a button on every row would put three one-click writes to the CRM where the list
  * previously had none.
@@ -650,7 +663,7 @@ export interface TaskQuickAction {
 }
 
 export function taskQuickAction(status: string): TaskQuickAction | null {
-  return status === "Review" ? { label: "Done", next: "Fait", tone: "done" } : null;
+  return boardStatus(status) === "En cours" ? { label: "Done", next: "Fait", tone: "done" } : null;
 }
 
 /** Every status a task can be moved to from the view, in menu order. `Fait` is last and
@@ -661,7 +674,6 @@ export const TASK_STATUS_CHOICES = [
   "À faire",
   "En cours",
   "En attente",
-  "Review",
   "Fait",
 ] as const;
 
@@ -671,7 +683,7 @@ export const TASK_STATUS_CHOICES = [
  * This is the CRM's own ladder, lifted from its task detail panel's sticky footer
  * (`apps/frontend/app/tasks/task-detail-panel.tsx`) so that reading a task here and reading
  * it in the browser offer the same moves in the same order: Backlog → « À faire » →
- * « En cours » → « Fait », plus the one shortcut a reviewed task gets (« Review » → « Fait »).
+ * « En cours » → « Fait » (a legacy « Review » task is offered what « En cours » is).
  * Statuses the CRM offers nothing from — « En attente », « Fait », « Archivé » — get nothing
  * here either; the status chip's menu above still reaches every status from any of them.
  *
@@ -689,9 +701,8 @@ export const TASK_STATUS_CHOICES = [
  * every row for every status is what the 2026-08-07 decision refused, and this reversal was
  * asked for the panel, where a task is read in full before it is moved.
  *
- * Subtasks need no special case: the ladder never routes through « Review » (the CRM closes
- * a running task straight to « Fait »), so the repo rule — subtasks go directly to « Fait »,
- * only parents pass through « Review » — is already what these buttons do.
+ * Subtasks need no special case: there is no « Review » step any more — a running task
+ * closes straight to « Fait », parent or subtask.
  */
 export interface TaskStatusAction {
   label: string;
@@ -722,8 +733,8 @@ export function taskStatusActions(status: string): TaskStatusAction[] {
       ];
     case "En cours":
       return [{ label: "Mark as Done", next: "Fait", tone: "done" }];
-    case "Review":
-      return [{ label: "Approve & Done", next: "Fait", tone: "done" }];
+    case LEGACY_REVIEW:
+      return taskStatusActions("En cours");
     // « En attente », « Fait », « Archivé » and anything the CRM grows later: no button.
     // The status chip's menu is the way out, as it is in the CRM.
     default:
